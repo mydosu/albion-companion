@@ -544,7 +544,7 @@ def send_result_text(channel, *, voiced=False, notes=(), answered=0, proactive=F
 
 
 def tg_pace_seconds(text):
-    """TG 同一轮连发的第二、三条之间停多久：按字数 1.0～6.0 秒，像真人打字（2026-11-02）。"""
+    """TG 同一轮连发的第二、三条之间停多久：按字数 1.0～6.0 秒，像真人打字（2026-11-29）。"""
     return min(6.0, max(1.0, 0.8 + 0.12 * len((text or "").strip())))
 
 
@@ -1449,7 +1449,7 @@ class Service:
                 elif text:
                     if same_reply:
                         # 同一轮的第二、三条：先挂「正在输入」，按字数停一下再发，
-                        # 免得连发的几条一下子全涌进来（2026-11-02）。第一条前面已经等过模型，不再等。
+                        # 免得连发的几条一下子全涌进来（2026-11-29）。第一条前面已经等过模型，不再等。
                         async with self.typing("telegram", "typing"):
                             await asyncio.sleep(tg_pace_seconds(text))
                     await self.tg.send_text(text)
