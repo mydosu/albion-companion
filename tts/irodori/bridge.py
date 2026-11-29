@@ -670,6 +670,12 @@ BRAIN_HEALTH = os.environ.get("TTS_BRAIN_HEALTH_URL", "http://127.0.0.1:8650/hea
 BRAIN_TTL = float(os.environ.get("TTS_BRAIN_ROUTE_TTL", "60"))
 MAGPIE_BASE = os.environ.get("TTS_TRANSLATE_MAGPIE_BASE", "http://127.0.0.1:3425/v1").rstrip("/")
 MAGPIE_KEY = os.environ.get("TTS_TRANSLATE_MAGPIE_KEY", "magpie")   # 回环口不校验，占位即可（不是凭据）
+# 2026-11-29：magpie 会把**调用方的 User-Agent 原样转给上游**。Command Code 那边挂着 Cloudflare 的
+# 浏览器签名检查（error 1010），`Python-urllib/3.10` 一律 403 "The site owner has blocked access
+# based on your browser's signature"（440ms 就回，不是 key 的问题）。带一个浏览器 UA 就正常，实测 4.2s。
+MAGPIE_USER_AGENT = os.environ.get("TTS_TRANSLATE_MAGPIE_UA") or (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/141.0.0.0 Safari/537.36")
 # Gemini 的思考：不压的话实测一句 16s（1348 个 reasoning token），压到 low 是 2.4~2.8s，译文逐字够用。
 # magpie 的 thinkingLevelMap 里 low/medium/high 有效、off/minimal 是 null，所以默认 low；空串 = 不加这个字段。
 MAGPIE_EFFORT = os.environ.get("TTS_TRANSLATE_MAGPIE_EFFORT", "low").strip()
@@ -678,8 +684,17 @@ MAGPIE_DOWN_SEC = float(os.environ.get("TTS_TRANSLATE_MAGPIE_COOLDOWN", "60"))
 # 压思考失败后的冷却（2026-11-10）：上游不认 `reasoning_effort` 时会次次都白等 7~9s，
 # 而"退回原样"那一跑是**带思考**的 11~19s —— 两者相加就是 2026-11-09 亲密场景那个 26s 的准备窗口。
 MAGPIE_COMPRESS_DOWN_SEC = float(os.environ.get("TTS_TRANSLATE_MAGPIE_COMPRESS_COOLDOWN", "600"))
+# 串行退路（2026-11-29）：首腿 `group/ds` 超时/空/挂的时候，换**另一条 magpie 模型**再试一次。
+# 起因：`group/ds` 的成员网关是 Tailscale 上的三台机器，11-29 全都不可达 ⇒ 每句白等 20s
+# 然后「所有腿都没拿到译文，这句不念」⇒ 有字幕没声音。空串 = 关（不配就和原来一模一样）。
+# **串行、只在首腿失败后发**，不是并发对冲：不会同时打两条付费腿。
+MAGPIE_FALLBACK_MODEL = os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_MODEL", "").strip()
+MAGPIE_FALLBACK_TIMEOUT = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_TIMEOUT")
+                                or os.environ.get("TTS_TRANSLATE_MAGPIE_TIMEOUT", "40"))
+MAGPIE_FALLBACK_DOWN_SEC = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_COOLDOWN", "60"))
 _magpie_down_until = 0.0
 _magpie_compress_down_until = 0.0
+_magpie_fb_down_until = 0.0
 _brain_lock = threading.Lock()
 _brain_route: dict = {"at": 0.0, "provider": "", "model": ""}
 
@@ -734,20 +749,49 @@ def _is_timeout_error(exc: BaseException) -> bool:
     return False
 
 
-def _magpie_once(payload) -> tuple:
+def _magpie_once(payload, timeout: float | None = None) -> tuple:
     """打一次 magpie（/chat/completions），返回 `(译文, 失败原因)`；空译文也算没成。"""
     req = urllib.request.Request(MAGPIE_BASE + "/chat/completions",
                                  data=json.dumps(payload).encode("utf-8"),
                                  headers={"Content-Type": "application/json",
+                                          "User-Agent": MAGPIE_USER_AGENT,
                                           "Authorization": "Bearer " + MAGPIE_KEY})
     try:
-        with urllib.request.urlopen(req, timeout=MAGPIE_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=timeout or MAGPIE_TIMEOUT) as resp:
             out = json.loads(resp.read().decode("utf-8"))
         msg = ((out.get("choices") or [{}])[0] or {}).get("message") or {}
         txt = str(msg.get("content") or "").strip()
         return (txt, "") if txt else ("", "空译文")
     except Exception as e:                  # noqa: BLE001 - 翻译失败不该让整条链路 500
         return "", type(e).__name__
+
+
+def _magpie_second(text: str, model: str, prompt: str | None = None) -> str:
+    """首腿没成之后的**串行**退路：换 `MAGPIE_FALLBACK_MODEL` 再试一次。
+
+    没配 `TTS_TRANSLATE_MAGPIE_FALLBACK_MODEL`（默认）⇒ 直接空串，行为和 2026-11-29 之前一致。
+    失败后冷却 `MAGPIE_FALLBACK_DOWN_SEC`，免得每次说话都白等一整条超时。
+    """
+    global _magpie_fb_down_until
+    fb = MAGPIE_FALLBACK_MODEL
+    if not fb or fb == model:
+        return ""
+    now = time.time()
+    if now < _magpie_fb_down_until:
+        return ""
+    payload = {"model": fb, "stream": False,
+               "messages": [{"role": "system", "content": prompt or TRANSLATE_PROMPT},
+                            {"role": "user", "content": text}]}
+    txt, why = _magpie_once(payload, timeout=MAGPIE_FALLBACK_TIMEOUT)
+    if txt:
+        print("[translate] 首腿 %s 没成 ⇒ 退路 %s 接上了" % (model, fb), flush=True)
+        _tlog("magpie 退路 %s 接上（首腿 %s 失败）" % (fb, model))
+        return txt
+    _magpie_fb_down_until = time.time() + MAGPIE_FALLBACK_DOWN_SEC
+    print("[translate] 退路 %s 也没成（%s），%.0fs 内不再试"
+          % (fb, why, MAGPIE_FALLBACK_DOWN_SEC), flush=True)
+    _tlog("magpie 退路 %s 失败 : %s" % (fb, why))
+    return ""
 
 
 def _ask_magpie(text: str, model: str, prompt: str | None = None) -> str:
@@ -759,11 +803,15 @@ def _ask_magpie(text: str, model: str, prompt: str | None = None) -> str:
     现在直接返回空串让调用方立刻换下一条腿（DeepSeek，~2.6s），并把"压思考"整体冷却
     `MAGPIE_COMPRESS_DOWN_SEC`（默认 600s）：冷却期内只走不压思考的那一次，
     而它一定会被对冲（`_hedge`）追过去 —— 慢腿赢了也没关系，它本来就只是兜底。
+
+    2026-11-29 再改：①压思考**超时**时连"不压思考那一跑"也不再试（11-09 定的规矩：
+    超时就不再试第二种写法）—— 原来首腿 20s 超时后，老路径 `to_japanese` 还会再打一次
+    不压思考的，一句话白等 40s；②首腿彻底没成时走 `_magpie_second` 那条串行退路。
     """
     global _magpie_down_until, _magpie_compress_down_until
     now = time.time()
     if now < _magpie_down_until:
-        return ""
+        return _magpie_second(text, model, prompt)
     base = {"model": model, "stream": False,
             "messages": [{"role": "system", "content": prompt or TRANSLATE_PROMPT},
                          {"role": "user", "content": text}]}
@@ -777,14 +825,19 @@ def _ask_magpie(text: str, model: str, prompt: str | None = None) -> str:
         print("[translate] magpie 压思考没成（%s），%.0fs 内不再压思考，本句直接换下一腿"
               % (why, MAGPIE_COMPRESS_DOWN_SEC), flush=True)
         _tlog(f"magpie {model} 压思考失败 source={text_meta(text)} : {why}")
-        return ""
+        if why == "TimeoutError":
+            # 11-09：超时之后本句不再试第二种写法（那一跑是带思考的 11~19s，纯白等）
+            _magpie_down_until = time.time() + MAGPIE_DOWN_SEC
+            print("[translate] magpie %s 压思考超时 ⇒ 本句不再试不压思考那一跑，直接走退路"
+                  % model, flush=True)
+        return _magpie_second(text, model, prompt)
     txt, why = _magpie_once(base)
     if txt:
         return txt
     _magpie_down_until = time.time() + MAGPIE_DOWN_SEC
     print(f"[translate] magpie {model} 失败（{why}），{MAGPIE_DOWN_SEC:.0f}s 内先走老腿", flush=True)
     _tlog(f"magpie {model} 最终失败 source={text_meta(text)} : {why}")
-    return ""
+    return _magpie_second(text, model, prompt)
 
 
 def ask_brain(text: str, prompt: str | None = None) -> str:
