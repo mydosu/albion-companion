@@ -936,6 +936,102 @@ def check_typing():
     finally:
         chat_bridge.TYPING_REFRESH_S = old_refresh
 
+
+def check_tg_pacing():
+    """TG 分条发：同一轮的第二、三条先挂「正在输入」，按字数停一下再发（2026-11-02）。
+
+    分不分条由她自己决定；桥只负责别让连发的几条一下子全涌进来。
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    reset()
+
+    # 1) 停顿秒数：按字数算，夹在 1.0～6.0 秒之间
+    ok(chat_bridge.tg_pace_seconds("") == 1.0, "空文本：停顿是下限 1.0 秒")
+    ok(chat_bridge.tg_pace_seconds("  \n ") == 1.0, "只有空白：也算空文本")
+    ok(chat_bridge.tg_pace_seconds("在") == 1.0, "一两个字：还是下限 1.0 秒")
+    ok(abs(chat_bridge.tg_pace_seconds("刚忙完，你先说") - (0.8 + 0.12 * 7)) < 1e-9,
+       "中等的句子：0.8 + 0.12 × 字数", chat_bridge.tg_pace_seconds("刚忙完，你先说"))
+    ok(chat_bridge.tg_pace_seconds("长" * 100) == 6.0, "很长的：封顶 6.0 秒")
+    ok(chat_bridge.tg_pace_seconds("长" * 1000) == 6.0, "再长也不会超过 6.0 秒")
+
+    class FakeTG:
+        def __init__(self):
+            self.events = []
+
+        async def send_text(self, text):
+            self.events.append(("text", text))
+            return 1
+
+        async def send_chat_action(self, action="typing"):
+            self.events.append(("action", action))
+
+    class FakeDC:
+        ready = True
+        client = object()
+
+        def channel_name(self):
+            return "albion"
+
+        def owner_name_set(self):
+            return set()
+
+    cfg = chat_bridge.load_config(environ={"API_SERVER_KEY": "k"}, home=os.path.join(_STATE, "nohome"))
+    svc = chat_bridge.Service(cfg)
+    svc.tg = FakeTG()
+    svc.dc = FakeDC()
+
+    sleeps = []
+    real_sleep = _asyncio.sleep
+    old_sleep = chat_bridge.asyncio.sleep
+    old_refresh = chat_bridge.TYPING_REFRESH_S
+
+    async def fake_sleep(seconds, *a, **k):
+        sleeps.append(seconds)                 # 只记秒数，不真等
+        await real_sleep(0.001)                # 让「正在输入」那个任务有机会跑一次
+
+    chat_bridge.asyncio.sleep = fake_sleep
+    chat_bridge.TYPING_REFRESH_S = 0.5         # 和停顿的秒数（≥1.0）分得开
+    try:
+        item = inbox.add("telegram", "在忙吗", at=_time.time())
+        inbox.mark_notified([item["id"]])       # 真跑时叫醒前就是这个状态
+        first = _asyncio.run(svc.send("telegram", "在的"))
+        first_sleeps = list(sleeps)
+        first_events = list(svc.tg.events)
+        second_text = "刚忙完，你先说"
+        second = _asyncio.run(svc.send("telegram", second_text))
+        paced = [s for s in sleeps[len(first_sleeps):] if s != chat_bridge.TYPING_REFRESH_S]
+        second_events = list(svc.tg.events)
+        # 同一轮再连发第三条：一样先显示「正在输入」再停一下
+        sleeps.clear()
+        third_text = "那我先去忙了"
+        svc.tg.events = []
+        third = _asyncio.run(svc.send("telegram", third_text))
+        third_paced = [s for s in sleeps if s != chat_bridge.TYPING_REFRESH_S]
+        third_events = list(svc.tg.events)
+    finally:
+        chat_bridge.asyncio.sleep = old_sleep
+        chat_bridge.TYPING_REFRESH_S = old_refresh
+
+    ok(first[0] and second[0] and third[0], "第一、二、三条都发得出去", (first, second, third))
+    ok(len(first_events) == 1 and first_events[0] == ("text", "在的"),
+       "第一条：不额外挂「正在输入」、也不等（前面已经等过模型）", first_events)
+    ok(("text", second_text) in second_events, "第二条发出去了", second_events)
+    ok(len(paced) == 1 and abs(paced[0] - chat_bridge.tg_pace_seconds(second_text)) < 1e-9,
+       "第二条：按字数停一下（只停一次）", paced)
+    actions_before = [e for e in second_events[:second_events.index(("text", second_text))]
+                      if e[0] == "action"]
+    ok(actions_before and all(a[1] == "typing" for a in actions_before),
+       "停顿期间挂的是「正在输入」，先显示再发第二条", second_events)
+    ok(len(first_sleeps) == 0, "第一条没有任何额外停顿", first_sleeps)
+    ok(len(third_paced) == 1 and abs(third_paced[0] - chat_bridge.tg_pace_seconds(third_text)) < 1e-9,
+       "第三条：也按字数停一下", third_paced)
+    third_actions = [e for e in third_events[:third_events.index(("text", third_text))]
+                     if e[0] == "action"]
+    ok(bool(third_actions), "第三条：也先挂了「正在输入」", third_events)
+
+
 def check_whisper():
     """悄悄话（2026-11-02）：入箱、说话人、叫醒文本逐字、剩 0 拒发、不占群额度、找不到频道不启用、/whisper_budget。"""
     import asyncio as _asyncio
@@ -1223,6 +1319,7 @@ def main():
     check_repeat_send()
     check_live_unread()
     check_typing()
+    check_tg_pacing()
     check_owner_identity()
     check_stickers()
     print("check_chat: %d passed, %d failed" % (PASS, FAIL))

@@ -543,6 +543,11 @@ def send_result_text(channel, *, voiced=False, notes=(), answered=0, proactive=F
     return text
 
 
+def tg_pace_seconds(text):
+    """TG 同一轮连发的第二、三条之间停多久：按字数 1.0～6.0 秒，像真人打字（2026-11-02）。"""
+    return min(6.0, max(1.0, 0.8 + 0.12 * len((text or "").strip())))
+
+
 # ── 宿主：叫醒一轮（同一会话串行）───────────────────────────────────────────
 class Host:
     def __init__(self, cfg):
@@ -1442,6 +1447,11 @@ class Service:
                     await self.tg.send_voice(ogg, voice_caption(self.cfg, text))
                     voiced = True
                 elif text:
+                    if same_reply:
+                        # 同一轮的第二、三条：先挂「正在输入」，按字数停一下再发，
+                        # 免得连发的几条一下子全涌进来（2026-11-02）。第一条前面已经等过模型，不再等。
+                        async with self.typing("telegram", "typing"):
+                            await asyncio.sleep(tg_pace_seconds(text))
                     await self.tg.send_text(text)
                 if sticker:
                     async with self.typing("telegram", "choose_sticker"):

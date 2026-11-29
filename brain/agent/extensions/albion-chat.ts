@@ -188,7 +188,7 @@ export default function albionChat(pi: ExtensionAPI) {
 			"discord_whisper（Discord「悄悄话」频道，我和可畏两个人说话的地方）。" +
 			"voice=true 发语音条（仅 Telegram）：我的声音是日语，他听不懂日语，所以语音条会自动附上我写的中文原文。" +
 			"在 Telegram 和 Discord 上，偶尔可以用表情包代替或补充一句话；不必每条都发，意思对得上才发。" +
-			"要不要分成几条发、分几条，由我自己看着办：想分开发，就连着调用几次 send_message，每次一条，像平时连着发几条消息那样。",
+			"在手机上跟他聊天，我像平时发消息那样一段一段地发：一个意思一条，想到哪儿说到哪儿；先回他问的，再补一句自己想说的；长的话拆成两三条短的，连着调用几次 send_message，每次一条。一两句就能说完的话就只发一条，不硬拆。分几条、每条说什么，我自己看着办。",
 		promptSnippet: "send_message：把话发到他手机上（telegram/discord/discord_group/discord_whisper；voice 只 Telegram）",
 		parameters: Type.Object({
 			channel: Type.Union(
