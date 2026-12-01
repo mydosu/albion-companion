@@ -75,7 +75,7 @@ def _kernel_setting():
 
 
 KERNEL = _kernel_setting()
-AGY_MODEL = os.environ.get("ALBION_AGY_MODEL", "Gemini 3.8 Flash (Medium)")
+AGY_MODEL = os.environ.get("ALBION_AGY_MODEL", "Gemini 4 Hydrogen (Medium)")
 AGENT_NAME = "albion"                 # 壳请求里用的 model id
 SESSION_DEFAULT = "albion-desktop"    # 单只桌宠，一个会话
 TOOLS = ["*"]                         # "*" = 内置四件 + 全部扩展工具（RPC 模式不给 --tools 就没工具）
@@ -433,6 +433,23 @@ def refresh_route():
     return current_route()
 
 
+def agy_model_state():
+    """(agy 真在用的 modelId, "session"/"configured")。
+
+    agy 的模型在会话建立时按它自己的 availableModels 匹配（见 bin/agy_client.py 的 `_apply_model`），
+    `/health` 该报的是那一份真匹配上的 modelId；还没开会话（或身子刚挂）时只能回配置值。
+    2026-12-01：配置的「Gemini 3.8 Flash (Medium)」被 Google 下架，会话一直在用枚举 M319 报错，
+    而 `/health` 只回显配置串，看健康检查的人以为模型没变。
+    """
+    with _sessions_lock:
+        desk = _sessions.get(SESSION_DEFAULT)
+        live = [s for s in _sessions.values() if getattr(s, "model_actual", None)]
+    chosen = desk if getattr(desk, "model_actual", None) else (live[0] if live else None)
+    if chosen is not None:
+        return str(chosen.model_actual), "session"
+    return AGY_MODEL, "configured"
+
+
 def _health_body():
     """`GET /health` 的内容：谁在跑（kernel）、哪个模型、加载了哪些扩展。"""
     route = current_route()
@@ -442,8 +459,12 @@ def _health_body():
             "extensions": [os.path.basename(p) for p in extension_files()]}
     if KERNEL == "agy":
         # agy 自带模型；上面的 model/provider 还是 magpie 那条路（只有 Pi 用），
-        # 单独把 agy 的模型名报出来，免得看健康检查的人以为她还在 DS 上。
-        body["agy_model"] = AGY_MODEL
+        # 单独把 agy 的模型报出来：agy_model 是这一份身子真在用的 modelId，
+        # 还没开会话时退化成配置值，用 agy_model_source 区分。
+        actual, source = agy_model_state()
+        body["agy_model"] = actual
+        body["agy_model_source"] = source
+        body["agy_model_configured"] = AGY_MODEL
     return body
 
 
@@ -536,7 +557,7 @@ def get_session(session_id):
                           "TZ": os.environ.get("TZ") or "Asia/Shanghai",
                           **extra_env}
             if KERNEL == "agy":
-                # agy 自己连 Google，模型名用 agy 的名字（`Gemini 3.8 Flash (Medium)`）；
+                # agy 自己连 Google，模型名用 agy 的名字（默认 `Gemini 4 Hydrogen (Medium)`）；
                 # 扩展不在进程里加载，改由 agy_host 按会话喂（B 块）。
                 s = AgySession(session_id, cwd="/root", model=AGY_MODEL,
                                agent_dir=AGENT_DIR, tools=tools_for_session(session_id),
@@ -999,6 +1020,16 @@ def steer_into_running(session_id, msgs, bridge):
 
 
 # ── HTTP：对两个壳的 OpenAI 兼容端点 ────────────────────────────────────────
+def report_brain_error(session_id, exc):
+    """一轮失败：如实记 brain.log，再交给 brain_alert（连续两轮喊 Discord）。
+
+    不换线路、不自动重试——换线路/换模型由用户定（2026-11-14）。单独成一件事是为了能自检：
+    2026-12-01 agy 把报错当正文那 11 轮没有走到这里，一次告警都没发。
+    """
+    log("brain error", session=session_id, kernel=KERNEL, error=str(exc)[:300])
+    brain_alert.record_failure(session_id, str(exc), _route_model())
+
+
 class Brain(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "albion-pi/2.0"
@@ -1131,8 +1162,7 @@ class Brain(BaseHTTPRequestHandler):
             exc = value
             if isinstance(exc, BRAIN_ERRORS):
                 # agy 出错照 Pi 的办法如实报（用户不要自动退回 DS），下一个请求照常重开。
-                log("brain error", session=session_id, kernel=KERNEL, error=str(exc)[:300])
-                brain_alert.record_failure(session_id, str(exc), _route_model())
+                report_brain_error(session_id, exc)
                 self._json(502, {"error": {"message": "brain error: %s" % exc, "type": "server_error"}})
             else:
                 log("unhandled", error=repr(exc))
@@ -1678,6 +1708,41 @@ def _selftest_kernel():
         module.get_session("albion-desktop")
         assert made[-1][1]["tools"] == module.TOOLS, made[-1][1]
         module._sessions.clear()
+    # 健康检查报实际匹配上的 modelId；还没开会话时回配置值，用 agy_model_source 区分（2026-12-01）
+    live = _FakeSession("albion-desktop", model=module.AGY_MODEL)
+    live.model_actual = "gemini-4-hydrogen-medium"
+    module._sessions["albion-desktop"] = live
+    with patch.object(module, "KERNEL", "agy"):
+        health = module._health_body()
+        assert health["agy_model"] == "gemini-4-hydrogen-medium", health
+        assert health["agy_model_source"] == "session", health
+        assert health["agy_model_configured"] == module.AGY_MODEL, health
+    module._sessions.clear()
+    with patch.object(module, "KERNEL", "agy"):
+        health = module._health_body()
+        assert health["agy_model"] == module.AGY_MODEL, health
+        assert health["agy_model_source"] == "configured", health
+    # agy 把报错当正文发回来（2026-12-01）：那一轮走失败路径——不当成她的回复，告警照发
+    from unittest.mock import Mock
+    bad = Mock()
+    bad.running = True
+    bad.prompt.side_effect = AgyError(
+        "agy 报错：⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M319: model not found")
+    module._sessions["albion-desktop"] = bad
+    with patch.object(module, "get_session", return_value=bad), \
+            patch.object(module, "compose", return_value=("在吗", [], False)), \
+            patch.object(module, "log"):
+        try:
+            module.chat("albion-desktop", [{"role": "user", "content": "在吗"}])
+        except AgyError as exc:
+            assert isinstance(exc, module.BRAIN_ERRORS), exc
+        else:
+            raise AssertionError("agy 报错那一轮必须回报失败，不能当她的回复")
+    module._sessions.clear()
+    with patch.object(module, "log") as logmock, patch.object(module, "brain_alert") as alert:
+        module.report_brain_error("albion-desktop", AgyError("agy 报错：⚠ unknown model key M319"))
+        alert.record_failure.assert_called_once()
+        assert any("brain error" in c.args[0] for c in logmock.call_args_list), logmock.call_args_list
     with patch.object(module, "KERNEL", "pi"), \
             patch.object(module, "AgySession", _FakeSession), \
             patch.object(module, "PiSession", _FakeSession), \

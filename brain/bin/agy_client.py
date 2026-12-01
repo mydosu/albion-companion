@@ -36,7 +36,7 @@ import urllib.request
 
 AGY_BIN = os.environ.get("ALBION_AGY_BIN", "/root/.local/bin/agy")
 AGY_PROXY = os.environ.get("ALBION_AGY_PROXY", "http://127.0.0.1:7897")
-AGY_MODEL = os.environ.get("ALBION_AGY_MODEL", "Gemini 3.8 Flash (Medium)")
+AGY_MODEL = os.environ.get("ALBION_AGY_MODEL", "Gemini 4 Hydrogen (Medium)")
 HOST_PORT = int(os.environ.get("ALBION_HOST_PORT", "8661"))
 MCP_SERVER = "albion"
 PROMPT_TIMEOUT = int(os.environ.get("ALBION_RUN_TIMEOUT", "420"))
@@ -50,6 +50,20 @@ EPHEMERAL_DENY = {"run_command", "write_file", "edit_file", "delete_file",
 LEVELS = {"low": "low", "medium": "medium", "high": "high",
           "xhigh": "xhigh", "extra": "xhigh", "max": "xhigh"}
 
+# agy 把自己的错误当成一条正文发回来：`agent_message_chunk`、以「⚠」开头，stopReason 仍是
+# end_turn、也没有 usage（2026-12-01 的事故：每一轮只有一句
+# 「⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M319: model not found」，
+# 被当成她的话进了壳和活动库，而 brain_alert 一轮都没喊）。这不是她的话，按失败抛。
+AGY_ERROR_MARKERS = (
+    "failed to construct executor",
+    "unknown model key",
+    "model not found",
+    "exhausted your quota",
+    "resource_exhausted",
+    "permission_denied",
+    "unauthenticated",
+)
+
 
 def log_line(path, text):
     """Append one diagnostic line; never pass persona or user text."""
@@ -62,8 +76,29 @@ def log_line(path, text):
         pass
 
 
+def looks_like_agy_error(text, usage=None):
+    """这一轮的正文是不是 agy 自己的报错，而不是她的话。
+
+    判据（故意很窄，只咬 agy 的报错面）：正文以「⚠」开头，并且
+    * 命中一条已知的 agy 报错字样（`failed to construct executor` 等），或者
+    * 整轮就一行、连一个 token 的用量都没有（agy 报错时 stopReason 仍是 end_turn，但没 usage）。
+
+    她那句带 ⚠ 表情的正常回复会因为「有 usage 且不是单行报错面」而留下。
+    """
+    body = (text or "").strip()
+    if not body.startswith("⚠"):
+        return False
+    low = body.lower()
+    if any(mark in low for mark in AGY_ERROR_MARKERS):
+        return True
+    tokens = usage or {}
+    return ("\n" not in body
+            and not tokens.get("inputTokens")
+            and not tokens.get("outputTokens"))
+
+
 def parse_model(name):
-    """`Gemini 3.8 Flash (Medium)` → ("Gemini 3.8 Flash", "medium")."""
+    """`Gemini 4 Hydrogen (Medium)` → ("Gemini 4 Hydrogen", "medium")."""
     text = (name or "").strip()
     if text.endswith(")") and "(" in text:
         base, _, level = text[:-1].rpartition("(")
@@ -147,6 +182,7 @@ class AgySession:
         self._req = 0
         self._acp_session = None
         self._models = []
+        self.model_actual = None        # agy 表里真匹配上的 modelId（/health 报的是这一份）
         self._text = []
         self._finals = []
         self._error = None
@@ -194,7 +230,11 @@ class AgySession:
         )
         self._alive.set()
         threading.Thread(target=self._reader, name="agy-%s" % self.name, daemon=True).start()
-        self._initialize(persona)
+        try:
+            self._initialize(persona)
+        except Exception:
+            self.close()                    # 起不来（比如模型名对不上）就别留一个 agy 子进程在后台
+            raise
         return self
 
     def system_prompt(self):
@@ -389,7 +429,18 @@ class AgySession:
                     "readonly" if self.readonly else "all", self.cwd))
 
     def _apply_model(self):
+        """按 agy 的 availableModels 换到配置的模型；配的名字不在表里就明确失败。
+
+        2026-12-01：Google 把 Gemini 3.x Flash 下架之后，旧代码在这里打一行日志就沿用 agy
+        自己的默认模型——看着还在说话，其实是别的模型，`/health` 也看不出来。用户定过
+        「换线路/换模型由他本人操作」，所以这里不自动回退：抛 AgyError，由 server.py 的失败
+        路径如实记 brain.log 并告警（连续两轮喊 Discord）。
+        """
         base, level = parse_model(self.model)
+        if not self._models:
+            # agy 没给模型表：没法核对，只能沿用它的默认值。记清楚，别当成匹配上了。
+            log_line(self.log_path, "model list empty, keeping agy default (configured %r)" % self.model)
+            return
         model_id = None
         for item in self._models:
             if item.get("name") == base or item.get("modelId") == self.model:
@@ -401,8 +452,10 @@ class AgySession:
                     model_id = item.get("modelId")
                     break
         if model_id is None:
-            log_line(self.log_path, "model %r not in agy list, keeping default" % base)
-            return
+            names = [str(item.get("name") or item.get("modelId") or "?") for item in self._models]
+            log_line(self.log_path, "model %r not in agy list, available: %s"
+                     % (self.model, "; ".join(names)[:800]))
+            raise AgyError("agy 没有模型 %r（当前可选：%s）" % (self.model, "、".join(names)[:400]))
         for config_id, value in (("model", model_id), ("thought_level", level)):
             if not value:
                 continue
@@ -412,6 +465,7 @@ class AgySession:
                              timeout=30)
             except AgyError as exc:
                 log_line(self.log_path, "set %s failed: %s" % (config_id, str(exc)[:120]))
+        self.model_actual = model_id
         log_line(self.log_path, "model=%s level=%s" % (model_id, level or "-"))
 
     # ── ACP events ───────────────────────────────────────────────────────────
@@ -520,6 +574,13 @@ class AgySession:
             self._context = (int(usage.get("inputTokens") or 0), self._context[1] or 0)
         self.turns += 1
         draft = "".join(self._text).strip()
+        if looks_like_agy_error(draft, usage):
+            # agy 报错不能当成她的回复：不交给宿主（不落活动库、不进 OV、不当她的话发到
+            # TG/Discord），也不回给壳她的台词，直接按失败抛给 server.py 的失败路径（告警照发）。
+            self._finals = []
+            self._text = []
+            log_line(self.log_path, "agy error as text, turn failed (chars=%d)" % len(draft))
+            raise AgyError("agy 报错：%s" % draft[:300])
         final = self._host("final", {"text": draft, "source": text}, timeout=120)
         out = final.get("text") if isinstance(final.get("text"), str) else draft
         if stop == "error":
@@ -570,7 +631,7 @@ class AgySession:
         return (used, size or None)
 
     def set_model(self, provider, model_id):
-        """In-place model switch. Accepts `agy` names (`Gemini 3.8 Flash (Medium)`)."""
+        """In-place model switch. Accepts `agy` names (`Gemini 4 Hydrogen (Medium)`)."""
         if not self.running:
             return False
         wanted = model_id if isinstance(model_id, str) else str(model_id)
@@ -594,6 +655,7 @@ class AgySession:
         except AgyError:
             return False
         self.model = wanted
+        self.model_actual = target
         return True
 
 

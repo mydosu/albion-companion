@@ -64,7 +64,7 @@ def main():
         print(("PASS " if cond else "FAIL ") + name + ("" if cond else " | " + str(detail)[:300]))
 
     s = agy_client.AgySession("smoke", agent_dir=str(agent), tools=["*"],
-                              model="Gemini 3.8 Flash (Low)", log_path=str(OUT / "session.err"),
+                              model="Gemini 4 Hydrogen (Low)", log_path=str(OUT / "session.err"),
                               cwd="/root", host_port=host_port)
     s.start()
     rounds = 0
@@ -96,7 +96,7 @@ def main():
     if marker.exists():
         marker.unlink()
     probe = agy_client.AgySession("smoke-probe", agent_dir=str(agent), tools=["read", "say"],
-                                  model="Gemini 3.8 Flash (Low)", log_path=str(OUT / "probe.err"),
+                                  model="Gemini 4 Hydrogen (Low)", log_path=str(OUT / "probe.err"),
                                   host_port=host_port)
     probe.start()
     try:

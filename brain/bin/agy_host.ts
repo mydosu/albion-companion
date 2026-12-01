@@ -54,7 +54,7 @@ const SKIP = new Set(
     .filter(Boolean),
 );
 /** 这一轮「写的人」是谁：agy 的模型名。guard 用它判断要不要按 DeepSeek 的口癖挑稿子。 */
-const MODEL = process.env.ALBION_HOST_MODEL || process.env.ALBION_AGY_MODEL || "Gemini 3.8 Flash (Medium)";
+const MODEL = process.env.ALBION_HOST_MODEL || process.env.ALBION_AGY_MODEL || "Gemini 4 Hydrogen (Medium)";
 const MAX_BODY = 48 * 1024 * 1024; // 图片走 base64，给够
 const SESSION_RE = /^[A-Za-z0-9._-]{1,120}$/;
 /**

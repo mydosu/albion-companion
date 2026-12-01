@@ -36,7 +36,7 @@ Pi 支持 Google 登录之前，脑可以临时换到 Antigravity CLI（agy 1.5.
 - `bin/agy_client.py` / `AgySession`：对外和 `PiSession` 一样（`start/close/running/prompt/reply_text/`
   `steer/abort/context_usage/set_model`，以及 `turns/steered/tools_used/seeded/ext_sig`）。
   - 参数：`ALBION_AGY_BIN`（默认 `/root/.local/bin/agy`）、`ALBION_AGY_MODEL`
-    （默认 `Gemini 3.8 Flash (Medium)`，档位拆成 `thought_level`）、`ALBION_AGY_PROXY`
+    （默认 `Gemini 4 Hydrogen (Medium)`，档位拆成 `thought_level`；2026-12-01 Google 下架 Gemini 3.x Flash 后换的）、`ALBION_AGY_PROXY`
     （默认 `http://127.0.0.1:7897`，写成 `HTTPS_PROXY/HTTP_PROXY`、`NO_PROXY=127.0.0.1,localhost`）、
     `ALBION_HOST_PORT`（默认 8661，扩展宿主）。
   - 人设：读 `agent/SYSTEM.md` + `agent/APPEND_SYSTEM.md`，整段放进 `session/new` 的
@@ -50,11 +50,24 @@ Pi 支持 Google 登录之前，脑可以临时换到 Antigravity CLI（agy 1.5.
   - `steer` 恒 False（ACP 没有一轮中间插话），server.py 照旧退回排队；`abort` 发 `session/cancel`
     通知并等这一轮收尾；`context_usage` 用 `usage_update` 的 `used/size`；`set_model` 走
     `session/set_config_option`。
+  - **模型名对不上就明说，不悄悄换**（2026-12-01）：`_apply_model` 按 `session/new` 的
+    `availableModels` 匹配 `ALBION_AGY_MODEL`；配的名字不在表里就抛 `AgyError`（日志写清配置的名字和
+    当前可选的名字），走 server.py 的失败路径——**不自动回退到 agy 的默认模型**（用户定：换线路/换模型
+    由他本人操作）。agy 没给模型表时无法核对，只记一行 `model list empty` 并沿用它的默认值。
+  - **agy 的报错不当成她的话**（2026-12-01）：agy 会把内部错误当正文发回来
+    （`agent_message_chunk`、`⚠` 开头、`stopReason` 仍是 `end_turn`、没有 `usage`），比如
+    `⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M319: model not found`。
+    `looks_like_agy_error()` 只咬这种面（`⚠` 开头 + 命中已知报错字样，或整轮一行且连用量都没有），
+    命中就抛 `AgyError`：不交给 host `/final`（不落活动库、不进 OpenViking、不当她的话发到 TG/Discord），
+    壳拿到 502，`brain_alert.record_failure` 照发。
 - `ALBION_KERNEL=agy` 时 `bin/server.py` 不再跑 `follow_settings`（agy 自己连 Google，magpie 的设置只跟 Pi
-  有关），`/health` 多一个 `kernel` 字段和 `agy_model`。
+  有关），`/health` 多一个 `kernel` 字段和 `agy_model`：`agy_model` 是这具身子**真匹配上的 modelId**
+  （`agy_client.model_actual`），`agy_model_source` 区分 `session`（真在用的）与 `configured`
+  （还没开会话，回 `ALBION_AGY_MODEL` 的值），配置值另放 `agy_model_configured`。
 - 启动：`ALBION_KERNEL=agy bash start.sh` 会在起完 server 后把 `node bin/agy_host.ts` 一起拉起来
   （8661，带 `API_SERVER_KEY`/`ALBION_BRAIN_PORT`/state/活动库/日志路径）；`stop.sh` 会一起停掉 8661。
-- 自检：`python tests/pi-brain/check_agy_client.py`（假 agy，38 项，不联网不调 Google）、
+- 自检：`python tests/pi-brain/check_agy_client.py`（假 agy，55 项，含「⚠ 报错算失败」与
+  「模型名不在表里要明说」两组用例，不联网不调 Google）、
   `python brain/bin/server.py --selftest`（含 kernel 开关断言）；
   真 agy 冒烟 `python tests/pi-brain/smoke_agy_client.py`（假人设 Kettle + `host_stub.py` + `mini_mcp.py`，
   4 轮模型调用，WSL 里跑）。

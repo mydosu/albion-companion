@@ -10,6 +10,8 @@ by keywords in the prompt text:
   READONLY_TOOL call mcp_albion_web_search, ask permission first
   LONG          stream slowly until cancelled (or 20s)
   ERROR         answer with stopReason "error"
+  MODELERR      the 2026-12-01 shape: agy's own error as the whole reply,
+                stopReason "end_turn" and no usage at all
   anything else two text chunks + a final usage block
 
 Every prompt/session/permission decision is appended to $ALBION_AGY_STUB_STATE
@@ -22,6 +24,8 @@ import threading
 import time
 
 VERSION = "1.5.18-stub"
+AGY_ERROR_TEXT = ("⚠ failed to construct executor: unknown model key "
+                  "MODEL_PLACEHOLDER_M319: model not found")
 STATE = os.environ.get("ALBION_AGY_STUB_STATE") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "agy-stub-state.log")
 _lock = threading.Lock()
@@ -96,6 +100,11 @@ def handle_prompt(msg):
     images = [item for item in prompt if item.get("type") == "image"]
     record("prompt %s images=%d blocks=%d text=%s"
            % (sid, len(images), len(prompt), text[:160].replace("\n", " ")))
+    if "MODELERR" in text:
+        # 2026-12-01 生产上的样子：没有 usage_update、stopReason 还是 end_turn，
+        # 「正文」就是 agy 自己的那句报错。
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": AGY_ERROR_TEXT}})
+        return finish(msg, "", {}, stop="end_turn")
     update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": []})
     update(sid, {"sessionUpdate": "usage_update", "used": 0, "size": 1048576})
     usage = {"inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 5, "thoughtTokens": 3}
@@ -214,9 +223,9 @@ def main():
                     "sessionId": "stub-" + str(os.getpid()) + "-" + str(int(time.time() * 1000) % 100000),
                     "models": {
                         "availableModels": [
-                            {"modelId": "gemini-3.8-flash", "name": "Gemini 3.8 Flash"},
-                            {"modelId": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash (Low)"},
-                            {"modelId": "gemini-3.8-flash-medium", "name": "Gemini 3.8 Flash (Medium)"},
+                            {"modelId": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"},
+                            {"modelId": "gemini-4-hydrogen-low", "name": "Gemini 4 Hydrogen (Low)"},
+                            {"modelId": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
                             {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
                         ]
                     },

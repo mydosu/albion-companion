@@ -4,7 +4,9 @@
 Covers: ACP handshake and persona placement, per-turn host before/event/final,
 event mapping (tool names, images, usage), permission policy (her session
 allows everything, probe sessions are read-only), abort → session/cancel,
-model parsing, and that persona/user text never reach the log.
+model parsing, agy's own ⚠ error text counted as a failed turn (2026-12-01),
+a configured model name missing from availableModels failing loudly instead of
+falling back, and that persona/user text never reach the log.
 
 Usage: python tests/pi-brain/check_agy_client.py
 Exit 0 when every check passes. Needs no agy binary.
@@ -54,9 +56,9 @@ def main():
     log_path = out / "session.err"
     # ── her real session: tools = ["*"], everything allowed ────────────────
     s = agy_client.AgySession("albion-desktop", agent_dir=str(agent_dir), tools=["*"],
-                              model="Gemini 3.8 Flash (Medium)", log_path=str(log_path),
+                              model="Gemini 4 Hydrogen (Medium)", log_path=str(log_path),
                               cwd="/tmp", sandbox_env={"ALBION_SESSION_ID": "albion-desktop"})
-    check("model parsed", agy_client.parse_model("Gemini 3.8 Flash (Medium)") == ("Gemini 3.8 Flash", "medium"))
+    check("model parsed", agy_client.parse_model("Gemini 4 Hydrogen (Medium)") == ("Gemini 4 Hydrogen", "medium"))
     check("model without level", agy_client.parse_model("Gemini 4 Neon") == ("Gemini 4 Neon", None))
     check("read-only detection off for her", s.readonly is False, s.readonly)
     check("proxy env applied", s.env()["HTTPS_PROXY"] == os.environ.get("ALBION_AGY_PROXY", "http://127.0.0.1:7897"), s.env().get("HTTPS_PROXY"))
@@ -70,10 +72,11 @@ def main():
               [l for l in text.splitlines() if l.startswith("persona-chars")])
         check("mcp server mounted per session", '"name": "albion"' in text and "/mcp/albion-desktop" in text,
               [l for l in text.splitlines() if l.startswith("session/new")])
-        check("model + level applied", "set_config model=gemini-3.8-flash\n" in text
+        check("model + level applied", "set_config model=gemini-4-hydrogen\n" in text
               and "set_config thought_level=medium" in text,
               [l for l in text.splitlines() if l.startswith("set_config")])
         check("cwd is /root-like for her", 'cwd=/tmp' in text)
+        check("model_actual records the matched modelId", s.model_actual == "gemini-4-hydrogen", s.model_actual)
 
         reply = s.prompt("hello there")
         check("turn returns text", reply == "hello world", reply)
@@ -97,7 +100,7 @@ def main():
         check("image block spelled for ACP", "saw 1 image" in reply, reply)
 
         check("steer refuses to pretend", s.steer("插一句") is False)
-        check("set_model accepts agy name", s.set_model("agy", "Gemini 3.8 Flash (Low)") is True)
+        check("set_model accepts agy name", s.set_model("agy", "Gemini 4 Hydrogen (Low)") is True)
         check("set_model rejects unknown", s.set_model("agy", "Nope 9 (High)") is False)
 
         # ── cancel mid-turn ────────────────────────────────────────────────
@@ -119,6 +122,44 @@ def main():
         else:
             check("error stop raises AgyError", False, "no exception")
 
+        # ── agy 把报错当正文（2026-12-01）：判失败，不交给宿主，也不当成她的回复 ──
+        calls = []
+        orig_host = s._host
+
+        def spy_host(action, body, timeout=60):
+            calls.append((action, body))
+            if action == "before":
+                return {"prompt": body["text"]}
+            if action == "final":
+                return {"text": body["text"]}
+            return {}
+
+        s._host = spy_host
+        try:
+            try:
+                s.prompt("MODELERR now")
+            except agy_client.AgyError as exc:
+                check("agy error text raises AgyError", "failed to construct executor" in str(exc), exc)
+            else:
+                check("agy error text raises AgyError", False, "no exception")
+        finally:
+            s._host = orig_host
+        check("agy error turn never reaches host final", [c[0] for c in calls] == ["before"], calls)
+        check("agy error turn leaves no reply text", s.reply_text() == "", s.reply_text())
+        check("agy error turn is logged without its text", "agy error as text, turn failed" in log_path.read_text(encoding="utf-8"),
+              log_path.read_text(encoding="utf-8")[-300:])
+
+        # 判据只咬报错面：带 ⚠ 表情的正常回复（有 usage）不受影响
+        warn = "\u26a0"
+        check("plain reply is not an agy error",
+              agy_client.looks_like_agy_error("hello world", {"inputTokens": 10, "outputTokens": 2}) is False)
+        check("her warning-emoji line with usage is kept",
+              agy_client.looks_like_agy_error(warn + " 小心台阶", {"inputTokens": 10, "outputTokens": 2}) is False)
+        check("warning-emoji line without usage is an error",
+              agy_client.looks_like_agy_error(warn + " 今天有点不对劲", {}) is True)
+        check("known agy error wording wins even with usage",
+              agy_client.looks_like_agy_error(warn + " model not found", {"inputTokens": 10, "outputTokens": 2}) is True)
+
         # ── timeout: stuck-style AgyError, and the body is dropped ─────────
         try:
             s.prompt("LONG please", timeout=1)
@@ -134,6 +175,30 @@ def main():
     check("log never holds the persona", "SECRET-PERSONA-LINE" not in log_text and "SECOND-HALF" not in log_text, log_text[-300:])
     check("log never holds the user's words", "please TOOL" not in log_text and "hello there" not in log_text, log_text[-300:])
     check("log records turns", "turn stop=" in log_text, log_text[-200:])
+
+    # ── 配置的模型名不在 availableModels 里：明确失败，不悄悄回退到 agy 默认 ────
+    state.write_text("", encoding="utf-8")
+    ghost_err = out / "ghost.err"
+    ghost = agy_client.AgySession("albion-probe-ghost", agent_dir=str(agent_dir), tools=["read"],
+                                  model="Gemini 9 Ghost (High)", log_path=str(ghost_err), cwd="/tmp",
+                                  sandbox_env={"ALBION_SESSION_ID": "albion-probe-ghost"})
+    try:
+        ghost.start()
+    except agy_client.AgyError as exc:
+        msg = str(exc)
+        check("unknown model fails loudly", "Gemini 9 Ghost" in msg and "Gemini 4 Neon" in msg, msg)
+    else:
+        check("unknown model fails loudly", False, "start() did not raise")
+    finally:
+        ghost.close()
+    ghost_log = ghost_err.read_text(encoding="utf-8") if ghost_err.exists() else ""
+    check("unknown model: no model applied", "set_config model=" not in state.read_text(encoding="utf-8"),
+          [l for l in state.read_text(encoding="utf-8").splitlines() if l.startswith("set_config")])
+    check("unknown model: nothing reported as actual", ghost.model_actual is None, ghost.model_actual)
+    check("unknown model: log names the configured model", "Gemini 9 Ghost (High)" in ghost_log, ghost_log[-300:])
+    check("unknown model: log lists what agy offers",
+          "Gemini 4 Neon (High)" in ghost_log and "Gemini 4 Hydrogen" in ghost_log, ghost_log[-300:])
+    check("unknown model: the stub gets no live session", ghost.running is False, ghost.running)
 
     # ── probe session: read-only, throwaway empty cwd ─────────────────────
     state.write_text("", encoding="utf-8")
