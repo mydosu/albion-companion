@@ -442,10 +442,17 @@ class AgySession:
             log_line(self.log_path, "model list empty, keeping agy default (configured %r)" % self.model)
             return
         model_id = None
+        # 先按完整名字精确匹配：agy 的表里同一族分 (High)/(Medium)/(Low) 几项时，
+        # "Gemini 4 Hydrogen (Medium)" 要直接对上那一项，别先落到第一项再靠 thought_level 拨回来。
         for item in self._models:
-            if item.get("name") == base or item.get("modelId") == self.model:
+            if item.get("name") == self.model:
                 model_id = item.get("modelId")
                 break
+        if model_id is None:
+            for item in self._models:
+                if item.get("name") == base or item.get("modelId") == self.model:
+                    model_id = item.get("modelId")
+                    break
         if model_id is None:
             for item in self._models:
                 if str(item.get("name", "")).startswith(base or "\0"):

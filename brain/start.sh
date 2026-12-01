@@ -16,6 +16,11 @@ env_val() {
 KERNEL="${ALBION_KERNEL:-$(env_val ALBION_KERNEL)}"
 KERNEL="$(printf '%s' "${KERNEL:-pi}" | tr '[:upper:]' '[:lower:]')"
 
+# agy 模型名：bin/server.py 与 bin/agy_host.ts 都在 import 时就取这个变量，而 agent/.env
+# 是更晚（main / 宿主启动后）才 load 的，所以启动器先 export 一次；.env 仍是唯一来源。
+AGY_MODEL_V="$(env_val ALBION_AGY_MODEL)"
+[ -n "$AGY_MODEL_V" ] && export ALBION_AGY_MODEL="$AGY_MODEL_V"
+
 # 平台桥（bin/chat_bridge.py，chat-venv 跑，127.0.0.1:8660）：TG/Discord 收发、send_message 的落点。
 # 没配 token 时桥自己写一行日志说明就不干活；chat-venv 不在就跳过（脑照常起来）。
 start_chat_bridge() {

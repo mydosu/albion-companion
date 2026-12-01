@@ -227,6 +227,9 @@ def main():
                             {"modelId": "gemini-4-hydrogen-low", "name": "Gemini 4 Hydrogen (Low)"},
                             {"modelId": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen (Medium)"},
                             {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+                            # 和生产一样：同一族只列带档位的几项，没有裸族名（顺序 High 在前）
+                            {"modelId": "gemini-4-carbon-high", "name": "Gemini 4 Carbon (High)"},
+                            {"modelId": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon (Medium)"},
                         ]
                     },
                     "configOptions": [

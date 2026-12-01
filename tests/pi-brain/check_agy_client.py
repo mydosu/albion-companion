@@ -6,7 +6,8 @@ event mapping (tool names, images, usage), permission policy (her session
 allows everything, probe sessions are read-only), abort → session/cancel,
 model parsing, agy's own ⚠ error text counted as a failed turn (2026-12-01),
 a configured model name missing from availableModels failing loudly instead of
-falling back, and that persona/user text never reach the log.
+falling back, a fully-qualified name picking its own tier instead of the first
+entry of the same family, and that persona/user text never reach the log.
 
 Usage: python tests/pi-brain/check_agy_client.py
 Exit 0 when every check passes. Needs no agy binary.
@@ -72,11 +73,14 @@ def main():
               [l for l in text.splitlines() if l.startswith("persona-chars")])
         check("mcp server mounted per session", '"name": "albion"' in text and "/mcp/albion-desktop" in text,
               [l for l in text.splitlines() if l.startswith("session/new")])
-        check("model + level applied", "set_config model=gemini-4-hydrogen\n" in text
+        check("model + level applied", "set_config model=gemini-4-hydrogen-medium\n" in text
               and "set_config thought_level=medium" in text,
               [l for l in text.splitlines() if l.startswith("set_config")])
         check("cwd is /root-like for her", 'cwd=/tmp' in text)
-        check("model_actual records the matched modelId", s.model_actual == "gemini-4-hydrogen", s.model_actual)
+        check("model_actual records the matched modelId", s.model_actual == "gemini-4-hydrogen-medium", s.model_actual)
+        check("full model name applied once, no level detour",
+              text.count("set_config model=") == 1,
+              [l for l in text.splitlines() if l.startswith("set_config model=")])
 
         reply = s.prompt("hello there")
         check("turn returns text", reply == "hello world", reply)
@@ -199,6 +203,23 @@ def main():
     check("unknown model: log lists what agy offers",
           "Gemini 4 Neon (High)" in ghost_log and "Gemini 4 Hydrogen" in ghost_log, ghost_log[-300:])
     check("unknown model: the stub gets no live session", ghost.running is False, ghost.running)
+
+    # ── 同一族只给带档位的名字（High 排在前面）时，按完整名字精确选中那一档 ────
+    state.write_text("", encoding="utf-8")
+    tier_err = out / "tier.err"
+    tier = agy_client.AgySession("albion-probe-tier", agent_dir=str(agent_dir), tools=["read"],
+                                 model="Gemini 4 Carbon (Medium)", log_path=str(tier_err), cwd="/tmp",
+                                 sandbox_env={"ALBION_SESSION_ID": "albion-probe-tier"})
+    try:
+        tier.start()
+        tier_state = state.read_text(encoding="utf-8")
+        check("tiered name picks the exact modelId",
+              "set_config model=gemini-4-carbon-medium\n" in tier_state
+              and "set_config model=gemini-4-carbon-high" not in tier_state,
+              [l for l in tier_state.splitlines() if l.startswith("set_config")])
+        check("tiered name records that modelId", tier.model_actual == "gemini-4-carbon-medium", tier.model_actual)
+    finally:
+        tier.close()
 
     # ── probe session: read-only, throwaway empty cwd ─────────────────────
     state.write_text("", encoding="utf-8")
