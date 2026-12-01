@@ -1659,7 +1659,10 @@ def _selftest_kernel():
             patch.object(module, "ENV_FILE", "/nonexistent/.env"):
         assert module._kernel_setting() == "pi"
     for bogus in ("", "PI", "antigravity", "agy2"):
-        with patch.object(module.os, "environ", dict(os.environ, ALBION_KERNEL=bogus)):
+        # ENV_FILE 也要一起挡掉：生产的 agent/.env 里写着 ALBION_KERNEL=agy，不挡的话
+        # _kernel_setting() 的回落会读到它，空值/乱值就被「救」成 agy，这几条在部署机上必挂。
+        with patch.object(module.os, "environ", dict(os.environ, ALBION_KERNEL=bogus)), \
+                patch.object(module, "ENV_FILE", "/nonexistent/.env"):
             expected = "agy" if bogus.lower() == "agy" else "pi"
             assert module._kernel_setting() == expected, bogus
     # 健康检查：两种内核都带 kernel；agy 还要带自己的模型名
