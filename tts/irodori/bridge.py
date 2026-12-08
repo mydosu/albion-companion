@@ -9,7 +9,7 @@
 - 流式（可选）：请求带 `Accept: text/event-stream` 或 `stream_format:"sse"` → 透传后端 /tts_stream 的 SSE
   （每段一个 audio_chunk，选船方式不变）；不带 → 与原来完全一致（整条 wav）。denia(GSV) 不支持流式。
 """
-import io, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, wave
+import contextlib, io, json, os, re, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, wave
 import queue
 import hashlib
 import logging
@@ -282,48 +282,48 @@ def to_japanese_ex(text: str, context: str = ""):
     else:
         key = _translate_key()
         model, endpoint = TRANSLATE_MODEL, TRANSLATE_BASE
-    if EMOTION_HINT:                         # 只在**主路**（同一次调用顺带出情绪）上开
-        # 首腿跟着脑的模型走；脑没起/没回还是老规矩用 Command Code（或 TTS_TRANSLATE_BACKEND=api 的 DeepSeek）
-        # 拒绝闸门同样套在 JSON 这条腿上（2026-11-09）：英文拒绝在 _parse_emotion_json 里抠不出 ja，
-        # 但 got 非空 ⇒ 不走下面 DeepSeek 的 JSON 腿，白等一次又退回 to_japanese 再问一次 Gemini（还是拒）。
-        # 过 _leg 之后拒绝＝空串，直接落到 DeepSeek，译文和情绪一起拿回来。正常 JSON 里有日文，不会误判。
-        prompt, user_text = with_context(TRANSLATE_PROMPT + EMOTION_PROMPT, t, context)
-        # 对冲：首腿超过 HEDGE_S 还没回来就并行发 DeepSeek 的 JSON 腿（同一次调用顺带情绪），
-        # 谁先给出合格译文用谁。首腿先回但被拒时，已在路上的对冲腿照样等到底。
-        got, _win, fired = _hedge(
-            t,
-            lambda: _leg(t, "首腿", ask_brain, user_text, prompt=prompt),
-            lambda: _leg(t, "DeepSeek", _ask, key, user_text, model, endpoint, prompt=prompt),
-            enabled=bool(key))
-        if not got and key and not fired:
-            got = _ask(key, user_text, model, endpoint, prompt=prompt)
-        ja, emo = _parse_emotion_json(got) if got else ("", None)
-        if ja and _complete(t, ja):
-            # 中文原文里的明示线索由**我们自己的规则**抽（确定性、不依赖模型回抄），
-            # 它们在日语译文里已经看不到了（`（小声）` 会被译成日语、emoji 会被丢掉）。
-            cues = zh_source_cues(t)
-            if cues or emo:
-                emo = dict(emo or {})
-                if cues:
-                    emo["src"] = cues
-                print("[emotion] %s fields=%s" % (text_meta(ja), ",".join(sorted(emo))), flush=True)
-                return ja, emo
-        if got or key:
-            global _EMO_MISS
-            _EMO_MISS += 1
-            print("[emotion] 情绪 JSON 没救回来或译文缺句（累计 %d 次），退回老翻译路径" % _EMO_MISS,
-                  flush=True)
-        elif not _has_other_translate_leg():
-            # 首腿（含 magpie 串行退路）已跑过且没有其它外部腿：本趟不再立刻落回 to_japanese 重打一遍，
-            # 否则单次 to_japanese_ex 就会把 magpie 打两遍（叠加 bridge_v2 重试变成四遍，撞 60s 超时）。
-            print("[translate] 所有腿都没拿到可用的日语译文（拒绝或失败），这句不念 source=%s" % text_meta(t),
-                  flush=True)
-            return "", None
-    ja = to_japanese(t)                      # 用剥好的文本：字数闸 `_complete` 比的也是它
-    if ja and not _complete(t, ja) and len(_clauses(t)) > 1:
-        print("[translate] 译文疑似漏分句（%s -> %s），逐分句重译" % (text_meta(t), text_meta(ja)), flush=True)
-        ja = to_japanese(t, by_clause=True) or ja
-    return ja, None
+    with _deadline_scope(MAGPIE_BUDGET):
+        if EMOTION_HINT:                         # 只在**主路**（同一次调用顺带出情绪）上开
+            # 首腿跟着脑的模型走；脑没起/没回还是老规矩用 Command Code（或 TTS_TRANSLATE_BACKEND=api 的 DeepSeek）
+            # 拒绝闸门同样套在 JSON 这条腿上（2026-11-09）：英文拒绝在 _parse_emotion_json 里抠不出 ja，
+            # 但 got 非空 ⇒ 不走下面 DeepSeek 的 JSON 腿，白等一次又退回 to_japanese 再问一次 Gemini（还是拒）。
+            # 过 _leg 之后拒绝＝空串，直接落到 DeepSeek，译文和情绪一起拿回来。正常 JSON 里有日文，不会误判。
+            prompt, user_text = with_context(TRANSLATE_PROMPT + EMOTION_PROMPT, t, context)
+            # 对冲：首腿超过 HEDGE_S 还没回来就并行发 DeepSeek 的 JSON 腿（同一次调用顺带情绪），
+            # 谁先给出合格译文用谁。首腿先回但被拒时，已在路上的对冲腿照样等到底。
+            got, _win, fired = _hedge(
+                t,
+                lambda: _leg(t, "首腿", ask_brain, user_text, prompt=prompt),
+                lambda: _leg(t, "DeepSeek", _ask, key, user_text, model, endpoint, prompt=prompt),
+                enabled=bool(key))
+            if not got and key and not fired:
+                got = _ask(key, user_text, model, endpoint, prompt=prompt)
+            ja, emo = _parse_emotion_json(got) if got else ("", None)
+            if ja and _complete(t, ja):
+                # 中文原文里的明示线索由**我们自己的规则**抽（确定性、不依赖模型回抄），
+                # 它们在日语译文里已经看不到了（`（小声）` 会被译成日语、emoji 会被丢掉）。
+                cues = zh_source_cues(t)
+                if cues or emo:
+                    emo = dict(emo or {})
+                    if cues:
+                        emo["src"] = cues
+                    print("[emotion] %s fields=%s" % (text_meta(ja), ",".join(sorted(emo))), flush=True)
+                    return ja, emo
+            if got or key:
+                global _EMO_MISS
+                _EMO_MISS += 1
+                print("[emotion] 情绪 JSON 没救回来或译文缺句（累计 %d 次），退回老翻译路径" % _EMO_MISS,
+                      flush=True)
+            elif not _has_other_translate_leg():
+                # 无外部腿时 `_ask_magpie` 已按整句总截止时间完成全部串行轮换：不再落回 to_japanese 叠加超时。
+                print("[translate] 所有腿都没拿到可用的日语译文（拒绝或失败），这句不念 source=%s" % text_meta(t),
+                      flush=True)
+                return "", None
+        ja = to_japanese(t)                      # 用剥好的文本：字数闸 `_complete` 比的也是它
+        if ja and not _complete(t, ja) and len(_clauses(t)) > 1:
+            print("[translate] 译文疑似漏分句（%s -> %s），逐分句重译" % (text_meta(t), text_meta(ja)), flush=True)
+            ja = to_japanese(t, by_clause=True) or ja
+        return ja, None
 
 
 # ---- 字幕：日语 → 简体中文（2026-11-10 直出日语）----------------------------------
@@ -353,14 +353,15 @@ def to_chinese(ja_text: str) -> str:
         key = _translate_key()
         model, endpoint = TRANSLATE_MODEL, TRANSLATE_BASE
     prompt = CAPTION_PROMPT
-    zh, _win, fired = _hedge(
-        t,
-        lambda: _leg(t, "首腿", ask_brain, t, prompt=prompt),
-        lambda: _leg(t, "DeepSeek", _ask, key, t, model, endpoint, prompt=prompt),
-        delay=CAPTION_HEDGE_S,        # 字幕窗口约 5s，等不起 Gemini；语音翻译那边仍用 HEDGE_S
-        enabled=bool(key))
-    if not zh and key and not fired:      # 对冲没发（首腿很快就空了）才补一次，不重复打
-        zh = _ask(key, t, model, endpoint, prompt=prompt)
+    with _deadline_scope(MAGPIE_CAPTION_BUDGET):
+        zh, _win, fired = _hedge(
+            t,
+            lambda: _leg(t, "首腿", ask_brain, t, prompt=prompt),
+            lambda: _leg(t, "DeepSeek", _ask, key, t, model, endpoint, prompt=prompt),
+            delay=CAPTION_HEDGE_S,        # 字幕窗口约 5s，等不起 Gemini；语音翻译那边仍用 HEDGE_S
+            enabled=bool(key))
+        if not zh and key and not fired:      # 对冲没发（首腿很快就空了）才补一次，不重复打
+            zh = _ask(key, t, model, endpoint, prompt=prompt)
     return (zh or "").strip()
 
 
@@ -434,8 +435,9 @@ def _hedge(src: str, first, hedge, delay=None, enabled=True):
         txt = first()
         return txt, ("first" if txt else "none"), False
     pool = ThreadPoolExecutor(max_workers=2)
+    dl = getattr(_MAGPIE_DEADLINE, "value", None)
     try:
-        f = pool.submit(first)
+        f = pool.submit(_run_with_deadline, dl, first)
         done, _ = _futures_wait([f], timeout=delay)
         if done or not _on():                 # 首腿按时回来 / 根本没有退路腿：不打扰
             try:
@@ -565,65 +567,70 @@ def to_japanese(text: str, by_clause: bool = False) -> str:
         return ""
     key = _translate_key()          # codex 后端不需要它；只有退回 HTTP 那条时才要
     parts = _clauses(text) if by_clause else [x.strip() for x in _SENT.findall(text) if x.strip()]
-    if TRANSLATE_BACKEND == "codex":
-        # 2026-09-24 指挥官定：主路 = Command Code 直连的 ds-v4.1（关思考，实测 ~2s）；
-        # codex(GPT) 退为退路。分支名保留 "codex"（历史包袱），语义以本行为准。
-        def one(seg: str) -> str:
-            # 三重回退（2026-10-02 指挥官定）：HTTP 退路里先 key#1 再 key#2，最后 codex luna。
-            # 额度用完的 key 在冷却期内直接跳过：白打一次 400 要 1~2s，
-            # 情绪路径 + 老路径各打两次就把 prepare 的 10s 吃光了（2026-10-14 中文整句哑掉）
-            def _chain() -> str:
-                keys = _cc_keys()      # 只在真要打这条链时才查 key（首腿成功就不该碰它）
-                for i, fk in enumerate(keys):
-                    got = _leg(seg, "Command Code key#%d" % (i + 1), _ask, fk, seg,
-                               FALLBACK_MODEL, FALLBACK_BASE)
-                    if got:
-                        return got
-                    if i == len(keys) - 1:
-                        print("[translate] Command Code 的 key 都失败，退 codex luna", flush=True)
-                if not keys and cc_fallback_enabled():
-                    # 退路关掉时这句不打：那是我们自己关的，不该每句都刷一行告警
-                    print("[translate] 没有可用的 Command Code key（没拿到或额度用完冷却中），直接走 codex",
-                          flush=True)
-                return ""
+    with _deadline_scope(MAGPIE_BUDGET):
+        if TRANSLATE_BACKEND == "codex":
+            # 2026-09-24 指挥官定：主路 = Command Code 直连的 ds-v4.1（关思考，实测 ~2s）；
+            # codex(GPT) 退为退路。分支名保留 "codex"（历史包袱），语义以本行为准。
+            def one(seg: str) -> str:
+                # 三重回退（2026-10-02 指挥官定）：HTTP 退路里先 key#1 再 key#2，最后 codex luna。
+                # 额度用完的 key 在冷却期内直接跳过：白打一次 400 要 1~2s，
+                # 情绪路径 + 老路径各打两次就把 prepare 的 10s 吃光了（2026-10-14 中文整句哑掉）
+                def _chain() -> str:
+                    keys = _cc_keys()      # 只在真要打这条链时才查 key（首腿成功就不该碰它）
+                    for i, fk in enumerate(keys):
+                        got = _leg(seg, "Command Code key#%d" % (i + 1), _ask, fk, seg,
+                                   FALLBACK_MODEL, FALLBACK_BASE)
+                        if got:
+                            return got
+                        if i == len(keys) - 1:
+                            print("[translate] Command Code 的 key 都失败，退 codex luna", flush=True)
+                    if not keys and cc_fallback_enabled():
+                        # 退路关掉时这句不打：那是我们自己关的，不该每句都刷一行告警
+                        print("[translate] 没有可用的 Command Code key（没拿到或额度用完冷却中），直接走 codex",
+                              flush=True)
+                    return ""
 
-            # 首腿：脑现在用的模型（2026-10-30 起翻译跟着脑走，见 ask_brain）
-            # 对冲（2026-11-10）：首腿超 HEDGE_S 未回就并行跑 Command Code 那条链，谁先给活谁赢。
-            got, _win, fired = _hedge(
-                seg, lambda: _leg(seg, "首腿", ask_brain, seg), _chain,
-                enabled=lambda: bool(_cc_keys()))
-            if got:
-                return got
-            if not fired:               # 对冲没发：照老规矩往下走那条链
-                got = _chain()
+                # 首腿：脑现在用的模型（2026-10-30 起翻译跟着脑走，见 ask_brain）
+                # 对冲（2026-11-10）：首腿超 HEDGE_S 未回就并行跑 Command Code 那条链，谁先给活谁赢。
+                got, _win, fired = _hedge(
+                    seg, lambda: _leg(seg, "首腿", ask_brain, seg), _chain,
+                    enabled=lambda: bool(_cc_keys()))
                 if got:
                     return got
-            if not CODEX_API_FALLBACK:
-                return ""
-            return _leg(seg, "codex luna", _ask_codex, seg)
+                if not fired:               # 对冲没发：照老规矩往下走那条链
+                    got = _chain()
+                    if got:
+                        return got
+                if not CODEX_API_FALLBACK:
+                    return ""
+                return _leg(seg, "codex luna", _ask_codex, seg)
 
-        segs = parts if len(parts) > 1 else [text]
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            outs = list(ex.map(one, segs))
-        ja = _join_all(outs) if len(segs) > 1 else (outs[0] if outs else "")
-    else:
-        # 首腿 + 对冲：超 HEDGE_S 未回就并行发 DeepSeek 腿（老链这里只有这一条退路）。
-        ja, _win, fired = _hedge(
-            text,
-            lambda: _leg(text, "首腿", ask_brain, text),
-            lambda: _leg(text, "DeepSeek", _ask, key, text, TRANSLATE_MODEL) if key else "",
-            enabled=bool(key))
-        if not ja and not key:
-            print("[translate] 没拿到 API key，跳过翻译", flush=True)
-            return ""
-        if not ja and fired:
-            pass                            # 对冲腿已经打过且空：不再白打第二次
-        elif not ja and len(parts) > 1:      # 逐句译：多句一次送，模型会整句漏掉（朗读就是漏台词）
-            with ThreadPoolExecutor(max_workers=4) as ex:
-                outs = list(ex.map(lambda x: _leg(x, "DeepSeek", _ask, key, x, TRANSLATE_MODEL), parts))
-            ja = _join_all(outs)
-        elif not ja:
-            ja = _leg(text, "DeepSeek", _ask, key, text, TRANSLATE_MODEL)
+            segs = parts if len(parts) > 1 else [text]
+            if len(segs) == 1:
+                outs = [one(segs[0])]
+            else:
+                dl = getattr(_MAGPIE_DEADLINE, "value", None)
+                with ThreadPoolExecutor(max_workers=2) as ex:
+                    outs = list(ex.map(lambda s: _run_with_deadline(dl, one, s), segs))
+            ja = _join_all(outs) if len(segs) > 1 else (outs[0] if outs else "")
+        else:
+            # 首腿 + 对冲：超 HEDGE_S 未回就并行发 DeepSeek 腿（老链这里只有这一条退路）。
+            ja, _win, fired = _hedge(
+                text,
+                lambda: _leg(text, "首腿", ask_brain, text),
+                lambda: _leg(text, "DeepSeek", _ask, key, text, TRANSLATE_MODEL) if key else "",
+                enabled=bool(key))
+            if not ja and not key:
+                print("[translate] 没拿到 API key，跳过翻译", flush=True)
+                return ""
+            if not ja and fired:
+                pass                            # 对冲腿已经打过且空：不再白打第二次
+            elif not ja and len(parts) > 1:      # 逐句译：多句一次送，模型会整句漏掉（朗读就是漏台词）
+                with ThreadPoolExecutor(max_workers=4) as ex:
+                    outs = list(ex.map(lambda x: _leg(x, "DeepSeek", _ask, key, x, TRANSLATE_MODEL), parts))
+                ja = _join_all(outs)
+            elif not ja:
+                ja = _leg(text, "DeepSeek", _ask, key, text, TRANSLATE_MODEL)
     if ja:
         print(f"[{time.strftime('%H:%M:%S')}] [translate] {_sent_count(text)}句->{_sent_count(ja)}句 source={text_meta(text)} target={text_meta(ja)}", flush=True)
     else:
@@ -698,10 +705,16 @@ MAGPIE_FALLBACK_MODEL = os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_MODEL", ""
 MAGPIE_FALLBACK_TIMEOUT = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_TIMEOUT")
                                 or os.environ.get("TTS_TRANSLATE_MAGPIE_TIMEOUT", "40"))
 MAGPIE_FALLBACK_DOWN_SEC = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_COOLDOWN", "60"))
-# 全腿冷却且无外部退路时的「单次首腿探活」超时上限（2026-12-08）：
-# 9885 的 prepare_timeout=60s；首句若首腿(20s)+退路(20s)=40s 全超时，bridge_v2 重试探一次首腿
-# 最多再等 15s（总 ≤55s < 60s），既盖住 DS v4.1 Flash 的 p95(11.6s)，又不把 9885 拖成 ReadTimeout。
-MAGPIE_PROBE_CAP = 15.0
+# 单句统一截止预算（2026-12-08）：留 5s 余量低于 9885 的 prepare_timeout(60s) 与 caption_timeout(45s)。
+# 截止前按「首腿 ↔ 退路」严格串行轮换，每次尝试超时取 min(该腿超时, 剩余时间)，剩余 <5s 即停。
+MAGPIE_BUDGET = float(os.environ.get("TTS_TRANSLATE_MAGPIE_BUDGET", "55"))
+MAGPIE_CAPTION_BUDGET = min(MAGPIE_BUDGET, 40.0)
+MAGPIE_MIN_TRY_SEC = 5.0
+MAGPIE_MAX_ATTEMPTS = 6
+MAGPIE_RETRY_BACKOFF = 1.0
+_mono = time.monotonic
+_sleep = time.sleep
+_MAGPIE_DEADLINE = threading.local()
 _magpie_down_until = 0.0
 _magpie_compress_down_until = 0.0
 _magpie_fb_down_until = 0.0
@@ -792,38 +805,56 @@ def _magpie_is_transient_err(why: str) -> bool:
     return why == "TimeoutError" or why.startswith(("HTTPError(5", "HTTPError(429"))
 
 
-def _magpie_second(text: str, model: str, prompt: str | None = None) -> str:
-    """首腿没成之后的**串行**退路：换 `MAGPIE_FALLBACK_MODEL` 再试一次。
+@contextlib.contextmanager
+def _deadline_scope(budget: float):
+    """为单句翻译设定统一截止时间；外层已设定时沿用外层，绝不层层叠加。"""
+    prev = getattr(_MAGPIE_DEADLINE, "value", None)
+    if prev is None:
+        _MAGPIE_DEADLINE.value = _mono() + budget
+    try:
+        yield _MAGPIE_DEADLINE.value
+    finally:
+        if prev is None:
+            _MAGPIE_DEADLINE.value = None
 
-    没配 `TTS_TRANSLATE_MAGPIE_FALLBACK_MODEL`（默认）⇒ 直接空串，行为和 2026-11-29 之前一致。
-    失败后冷却 `MAGPIE_FALLBACK_DOWN_SEC`，免得每次说话都白等一整条超时。
-    """
+
+def _run_with_deadline(deadline, fn, *args, **kwargs):
+    """跨线程（ThreadPoolExecutor）继承当前句的统一截止时间。"""
+    prev = getattr(_MAGPIE_DEADLINE, "value", None)
+    _MAGPIE_DEADLINE.value = deadline
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _MAGPIE_DEADLINE.value = prev
+
+
+def _magpie_try_fallback(text: str, model: str, fb: str, prompt: str | None = None,
+                         *, timeout: float | None = None) -> tuple[str, str]:
+    """打一次 magpie 串行退路，返回 `(译文, 状态)`；被拒不置冷却，成功清冷却。"""
     global _magpie_fb_down_until
-    fb = MAGPIE_FALLBACK_MODEL
-    if not fb or fb == model:
-        return ""
-    now = time.time()
-    if now < _magpie_fb_down_until:
-        return ""
     payload = {"model": fb, "stream": False,
                "messages": [{"role": "system", "content": prompt or TRANSLATE_PROMPT},
                             {"role": "user", "content": text}]}
-    txt, why = _magpie_once(payload, timeout=MAGPIE_FALLBACK_TIMEOUT)
+    txt, why = _magpie_once(payload, timeout=timeout or MAGPIE_FALLBACK_TIMEOUT)
     if txt:
+        if _looks_rejected(text, txt):
+            print("[translate] 退路 %s 被拒（refusal） source=%s ⇒ 换下一腿"
+                  % (fb, text_meta(text)), flush=True)
+            return "", "refusal"
         _magpie_fb_down_until = 0.0
         print("[translate] 首腿 %s 没成 ⇒ 退路 %s 接上了" % (model, fb), flush=True)
         _tlog("magpie 退路 %s 接上（首腿 %s 失败）" % (fb, model))
-        return txt
+        return txt, ""
     _magpie_fb_down_until = time.time() + MAGPIE_FALLBACK_DOWN_SEC
-    print("[translate] 退路 %s 也没成（%s），%.0fs 内不再试"
+    print("[translate] 退路 %s 也没成（%s），%.0fs 内优先走另一条腿"
           % (fb, why, MAGPIE_FALLBACK_DOWN_SEC), flush=True)
     _tlog("magpie 退路 %s 失败 : %s" % (fb, why))
-    return ""
+    return "", why
 
 
 def _magpie_try_primary(text: str, model: str, prompt: str | None = None,
-                        *, timeout: float | None = None) -> str:
-    """打一次 magpie 首腿（只打一次）。成功则清首腿冷却；超时/5xx/429 不冷却压思考。"""
+                        *, timeout: float | None = None) -> tuple[str, str]:
+    """打一次 magpie 首腿（只打一次），返回 `(译文, 状态)`；成功清首腿冷却，被拒不冷却，超时/5xx/429 不关压思考。"""
     global _magpie_down_until, _magpie_compress_down_until
     now = time.time()
     base = {"model": model, "stream": False,
@@ -834,8 +865,12 @@ def _magpie_try_primary(text: str, model: str, prompt: str | None = None,
     if compress:
         txt, why = _magpie_once(dict(base, reasoning_effort=MAGPIE_EFFORT), timeout=timeout)
         if txt:
+            if _looks_rejected(text, txt):
+                print("[translate] magpie 首腿 %s 被拒（refusal） source=%s ⇒ 换下一腿"
+                      % (model, text_meta(text)), flush=True)
+                return "", "refusal"
             _magpie_down_until = 0.0
-            return txt
+            return txt, ""
         _tlog(f"magpie {model} 压思考失败 source={text_meta(text)} : {why}")
         if _magpie_is_transient_err(why):
             # 2026-12-08：超时/5xx/429 是上游慢或瞬态故障，不是不认 reasoning_effort；
@@ -847,43 +882,104 @@ def _magpie_try_primary(text: str, model: str, prompt: str | None = None,
             _magpie_compress_down_until = time.time() + MAGPIE_COMPRESS_DOWN_SEC
             print("[translate] magpie 压思考没成（%s），%.0fs 内不再压思考，本句直接换下一腿"
                   % (why, MAGPIE_COMPRESS_DOWN_SEC), flush=True)
-        return ""
+        return "", why
     txt, why = _magpie_once(base, timeout=timeout)
     if txt:
+        if _looks_rejected(text, txt):
+            print("[translate] magpie 首腿 %s 被拒（refusal） source=%s ⇒ 换下一腿"
+                  % (model, text_meta(text)), flush=True)
+            return "", "refusal"
         _magpie_down_until = 0.0
-        return txt
+        return txt, ""
     _magpie_down_until = time.time() + MAGPIE_DOWN_SEC
     print(f"[translate] magpie {model} 失败（{why}），{MAGPIE_DOWN_SEC:.0f}s 内先走老腿", flush=True)
     _tlog(f"magpie {model} 最终失败 source={text_meta(text)} : {why}")
-    return ""
+    return "", why
 
 
 def _ask_magpie(text: str, model: str, prompt: str | None = None) -> str:
-    """走 magpie 的 OpenAI 口（/chat/completions）。串行：首腿 → 退路，绝不并发。
+    """走 magpie 的 OpenAI 口（/chat/completions）。严格串行、以截止时间为准交替重试。
 
-    2026-11-10：压思考失败（400 / 空译文）**不再原样重跑同一条腿**，冷却压思考后立刻换腿。
-    2026-11-29：首腿失败后串行换 `_magpie_second` 退路；压思考超时直接置首腿冷却走退路。
-    2026-12-08：根治「双腿同时超时后 60s 内所有句子 0ms 判死」：
-      ① 超时与 5xx/429 不再把压思考冷却 600s；
-      ② 冷却只用于「优先走健康腿」：当首腿与退路都在冷却、且没有 CC/DeepSeek/Codex 外部腿时，
-         绝不 0ms 返回空串，而是用 `min(MAGPIE_TIMEOUT, MAGPIE_PROBE_CAP)` 探一次首腿，
-         一成功立刻清首腿冷却；坏掉的退路继续保持冷却，不每句白等。
+    2026-12-08：
+      ① 有外部腿（CC 直连 / DeepSeek 官方 / Codex）时只跑一轮（尊重冷却，失败立刻交外部腿）；
+      ② 无外部腿时（生产配置）在单句总截止时间 `MAGPIE_BUDGET`（默认 55s）内按「首腿 ↔ 退路」
+         严格串行轮换：冷却只决定先试谁，每次超时取 `min(该腿超时, 剩余时间)`，
+         剩余 < `MAGPIE_MIN_TRY_SEC`（5s）或达 `MAGPIE_MAX_ATTEMPTS` 即停；
+      ③ 超时/5xx/429 不关压思考；某腿被安全拒绝（refusal）不置冷却，本句不再重问该腿、立刻换另一条；
+         任一腿成功立刻清其冷却。
     """
+    fb = MAGPIE_FALLBACK_MODEL if (MAGPIE_FALLBACK_MODEL and MAGPIE_FALLBACK_MODEL != model) else ""
     now = time.time()
-    if now < _magpie_down_until:
-        fb = MAGPIE_FALLBACK_MODEL
-        if fb and fb != model and now >= _magpie_fb_down_until:
-            return _magpie_second(text, model, prompt)
-        if _has_other_translate_leg():
-            return ""
-        probe_timeout = min(MAGPIE_TIMEOUT, MAGPIE_PROBE_CAP)
-        print("[translate] magpie 首腿与退路均在冷却且无外部退路 ⇒ 探一次首腿 %s（超时 %.0fs）"
-              % (model, probe_timeout), flush=True)
-        return _magpie_try_primary(text, model, prompt, timeout=probe_timeout)
-    txt = _magpie_try_primary(text, model, prompt)
-    if txt:
-        return txt
-    return _magpie_second(text, model, prompt)
+    primary_down = now < _magpie_down_until
+    fb_down = (not fb) or (now < _magpie_fb_down_until)
+
+    if _has_other_translate_leg():
+        dl = getattr(_MAGPIE_DEADLINE, "value", None)
+        plan = []
+        if not primary_down:
+            plan.append("primary")
+        if fb and not fb_down:
+            plan.append("fallback")
+        for leg in plan:
+            cap = MAGPIE_TIMEOUT if leg == "primary" else MAGPIE_FALLBACK_TIMEOUT
+            if dl is not None:
+                rem = dl - _mono()
+                if rem < MAGPIE_MIN_TRY_SEC:
+                    return ""
+                timeout = min(cap, rem)
+            else:
+                timeout = cap
+            txt, _why = (_magpie_try_primary(text, model, prompt, timeout=timeout)
+                         if leg == "primary"
+                         else _magpie_try_fallback(text, model, fb, prompt, timeout=timeout))
+            if txt:
+                return txt
+        return ""
+
+    deadline = getattr(_MAGPIE_DEADLINE, "value", None)
+    if deadline is None:
+        deadline = _mono() + MAGPIE_BUDGET
+
+    if not fb:
+        legs = ["primary"]
+    elif not primary_down:
+        legs = ["primary", "fallback"]
+    elif not fb_down:
+        legs = ["fallback", "primary"]
+    elif _magpie_fb_down_until < _magpie_down_until:
+        legs = ["fallback", "primary"]
+    else:
+        legs = ["primary", "fallback"]
+
+    last_fail_at: dict[str, float] = {}
+    idx = 0
+    attempts = 0
+    while legs and attempts < MAGPIE_MAX_ATTEMPTS:
+        leg = legs[idx % len(legs)]
+        # 同一条腿刚快速失败过时短暂退避，避免坏节点把整句预算打成高频空转（换另一条腿 0 退避）
+        if leg in last_fail_at and MAGPIE_RETRY_BACKOFF > 0:
+            wait = MAGPIE_RETRY_BACKOFF - (_mono() - last_fail_at[leg])
+            if wait > 0:
+                if deadline - _mono() - wait < MAGPIE_MIN_TRY_SEC:
+                    break
+                _sleep(wait)
+        rem = deadline - _mono()
+        if rem < MAGPIE_MIN_TRY_SEC:
+            break
+        cap = MAGPIE_TIMEOUT if leg == "primary" else MAGPIE_FALLBACK_TIMEOUT
+        timeout = min(cap, rem)
+        attempts += 1
+        txt, why = (_magpie_try_primary(text, model, prompt, timeout=timeout)
+                    if leg == "primary"
+                    else _magpie_try_fallback(text, model, fb, prompt, timeout=timeout))
+        if txt:
+            return txt
+        if why == "refusal":
+            legs.pop(idx % len(legs))
+            continue
+        last_fail_at[leg] = _mono()
+        idx += 1
+    return ""
 
 
 def ask_brain(text: str, prompt: str | None = None) -> str:
@@ -1605,8 +1701,10 @@ async def audio_speech(request: Request):
 # ── v2（P8）：旧 /v1/* 一行未改，只在其上新增 /v2/prepare、/v2/health ──
 #    （v2 不读写本模块的进程级全局 _ASIDE_DEPTH / _ctx_state：心声剥离已在会话解析层做完）
 import bridge_v2                                                        # noqa: E402
+# 翻译重试与 55s 截止时间已统一由 bridge.py 管理：bridge_v2 不再叠加第二轮空译文重试。
 bridge_v2.install(app, translate=to_japanese, translate_ex=to_japanese_ex,
-                  cues=zh_source_cues, emotion_degraded=emotion_degraded)
+                  cues=zh_source_cues, emotion_degraded=emotion_degraded,
+                  retry_empty=False)
 
 
 if __name__ == "__main__":

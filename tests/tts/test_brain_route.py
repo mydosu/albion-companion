@@ -110,6 +110,7 @@ class BrainRouteTest(unittest.TestCase):
             raise urllib.error.HTTPError("http://magpie/chat/completions", 400, "Bad Request", {}, None)
 
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
+                patch.object(bridge, "_cc_keys", return_value=["k"]), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=fake):
             bridge._magpie_down_until = 0.0
             bridge._magpie_compress_down_until = 0.0
@@ -137,6 +138,7 @@ class BrainRouteTest(unittest.TestCase):
             return _Resp(json.dumps({"choices": [{"message": {"content": ""}}]}).encode())
 
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
+                patch.object(bridge, "_cc_keys", return_value=["k"]), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=fake):
             bridge._magpie_down_until = 0.0
             bridge._magpie_compress_down_until = 0.0
@@ -171,6 +173,7 @@ class BrainRouteTest(unittest.TestCase):
     def test_magpie_timeout_skips_second_variant_and_cools_down(self):
         """超时只打一次并冷却首腿，但不把压思考冷却 600s（超时≠上游不认 reasoning_effort）。"""
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
+                patch.object(bridge, "_cc_keys", return_value=["k"]), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError("timed out")) as up:
             bridge._magpie_down_until = 0.0
             bridge._magpie_compress_down_until = 0.0
@@ -188,6 +191,7 @@ class BrainRouteTest(unittest.TestCase):
         """urllib 把超时包进 URLError.reason 时同样按超时处理：只打一次、置首腿冷却、不关压思考。"""
         err = urllib.error.URLError(TimeoutError("timed out"))
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
+                patch.object(bridge, "_cc_keys", return_value=["k"]), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=err) as up:
             bridge._magpie_down_until = 0.0
             bridge._magpie_compress_down_until = 0.0

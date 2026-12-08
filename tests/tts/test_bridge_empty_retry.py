@@ -65,23 +65,18 @@ class EmptyTranslationRetryTest(unittest.TestCase):
         self.assertEqual(r.ja_segments[0]["text"], "おはよう。")       # 用第二次的译文
         self.assertIn("0.3", json.dumps(r.ja_segments[0], ensure_ascii=False))   # 情绪也跟着第二次
 
-    def test_首趟超重试时间闸时不再重跑(self):
-        """首趟已经耗尽时间预算（接近 9885 的 60s prepare_timeout）⇒ 不再发起第二趟，免得 ReadTimeout。"""
+    def test_关闭外层重试时只调一次(self):
+        """生产 bridge 内部已按统一截止时间完成重试，bridge_v2 传 retry_empty=False 不再叠加第二趟。"""
         calls = []
 
-        def slow_empty(seg):
+        def empty_tr(seg):
             calls.append(seg)
-            time.sleep(0.06)
             return ""
 
-        old = bridge_v2.EMPTY_RETRY_MAX_ELAPSED
-        bridge_v2.EMPTY_RETRY_MAX_ELAPSED = 0.03
-        try:
-            r = asyncio.run(bridge_v2.PrepareService(slow_empty)._translate_unit(mk_req("你好。"), time.monotonic()))
-        finally:
-            bridge_v2.EMPTY_RETRY_MAX_ELAPSED = old
+        svc = bridge_v2.PrepareService(empty_tr, retry_empty=False)
+        r = asyncio.run(svc._translate_unit(mk_req("你好。"), time.monotonic()))
         self.assertEqual(r.status, "failed")
-        self.assertEqual(len(calls), 1, "首趟已超预算闸门，不许再发起第二趟")
+        self.assertEqual(len(calls), 1, "retry_empty=False 时不许再叠加第二趟")
 
 
 if __name__ == "__main__":
