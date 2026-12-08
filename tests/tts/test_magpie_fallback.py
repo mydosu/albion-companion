@@ -470,7 +470,8 @@ class MagpieFallback(unittest.TestCase):
             seen.append(payload)
             return "おはよう。", ""
 
-        with patch.object(bridge, "MAGPIE_FALLBACK_EFFORT", effort),                 patch.object(bridge, "_magpie_once", side_effect=fake_once):
+        with patch.object(bridge, "MAGPIE_FALLBACK_EFFORT", effort), \
+                patch.object(bridge, "_magpie_once", side_effect=fake_once):
             bridge._magpie_try_fallback("早啊。", "commandcode/ds", "group/ds")
         self.assertEqual(len(seen), 1)
         return seen[0]
