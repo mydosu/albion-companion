@@ -313,6 +313,12 @@ def to_japanese_ex(text: str, context: str = ""):
             _EMO_MISS += 1
             print("[emotion] 情绪 JSON 没救回来或译文缺句（累计 %d 次），退回老翻译路径" % _EMO_MISS,
                   flush=True)
+        elif not _has_other_translate_leg():
+            # 首腿（含 magpie 串行退路）已跑过且没有其它外部腿：本趟不再立刻落回 to_japanese 重打一遍，
+            # 否则单次 to_japanese_ex 就会把 magpie 打两遍（叠加 bridge_v2 重试变成四遍，撞 60s 超时）。
+            print("[translate] 所有腿都没拿到可用的日语译文（拒绝或失败），这句不念 source=%s" % text_meta(t),
+                  flush=True)
+            return "", None
     ja = to_japanese(t)                      # 用剥好的文本：字数闸 `_complete` 比的也是它
     if ja and not _complete(t, ja) and len(_clauses(t)) > 1:
         print("[translate] 译文疑似漏分句（%s -> %s），逐分句重译" % (text_meta(t), text_meta(ja)), flush=True)
@@ -692,6 +698,10 @@ MAGPIE_FALLBACK_MODEL = os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_MODEL", ""
 MAGPIE_FALLBACK_TIMEOUT = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_TIMEOUT")
                                 or os.environ.get("TTS_TRANSLATE_MAGPIE_TIMEOUT", "40"))
 MAGPIE_FALLBACK_DOWN_SEC = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_COOLDOWN", "60"))
+# 全腿冷却且无外部退路时的「单次首腿探活」超时上限（2026-12-08）：
+# 9885 的 prepare_timeout=60s；首句若首腿(20s)+退路(20s)=40s 全超时，bridge_v2 重试探一次首腿
+# 最多再等 15s（总 ≤55s < 60s），既盖住 DS v4.1 Flash 的 p95(11.6s)，又不把 9885 拖成 ReadTimeout。
+MAGPIE_PROBE_CAP = 15.0
 _magpie_down_until = 0.0
 _magpie_compress_down_until = 0.0
 _magpie_fb_down_until = 0.0
@@ -763,7 +773,23 @@ def _magpie_once(payload, timeout: float | None = None) -> tuple:
         txt = str(msg.get("content") or "").strip()
         return (txt, "") if txt else ("", "空译文")
     except Exception as e:                  # noqa: BLE001 - 翻译失败不该让整条链路 500
+        if _is_timeout_error(e):
+            return "", "TimeoutError"
+        if isinstance(e, urllib.error.HTTPError):
+            return "", f"HTTPError({e.code})"
         return "", type(e).__name__
+
+
+def _has_other_translate_leg() -> bool:
+    """magpie 首/退两条腿之外，还有没有真正可用的外部翻译腿（CC 直连 / DeepSeek / Codex）。"""
+    if TRANSLATE_BACKEND == "codex":
+        return bool(_cc_keys()) or (CODEX_API_FALLBACK and _codex_available())
+    return bool(_translate_key())
+
+
+def _magpie_is_transient_err(why: str) -> bool:
+    """超时与 5xx/429 属于上游慢或瞬态故障，不是「上游不认 reasoning_effort」。"""
+    return why == "TimeoutError" or why.startswith(("HTTPError(5", "HTTPError(429"))
 
 
 def _magpie_second(text: str, model: str, prompt: str | None = None) -> str:
@@ -784,6 +810,7 @@ def _magpie_second(text: str, model: str, prompt: str | None = None) -> str:
                             {"role": "user", "content": text}]}
     txt, why = _magpie_once(payload, timeout=MAGPIE_FALLBACK_TIMEOUT)
     if txt:
+        _magpie_fb_down_until = 0.0
         print("[translate] 首腿 %s 没成 ⇒ 退路 %s 接上了" % (model, fb), flush=True)
         _tlog("magpie 退路 %s 接上（首腿 %s 失败）" % (fb, model))
         return txt
@@ -794,49 +821,68 @@ def _magpie_second(text: str, model: str, prompt: str | None = None) -> str:
     return ""
 
 
-def _ask_magpie(text: str, model: str, prompt: str | None = None) -> str:
-    """走 magpie 的 OpenAI 口（/chat/completions）。**只打一次**：压思考不成就判这条腿没成。
-
-    2026-11-10 改：压思考那次没成（HTTPError / 空译文）**不再原样重跑同一条腿**。
-    那一跑是不压思考的，实测 11~19s（`MAGPIE_EFFORT` 上面的注释：Gemini 不压是 16s），
-    加上前面白等的 7~9s 就是 26s 的准备窗口 —— 2026-11-09 亲密场景 24s 静默的直接原因。
-    现在直接返回空串让调用方立刻换下一条腿（DeepSeek，~2.6s），并把"压思考"整体冷却
-    `MAGPIE_COMPRESS_DOWN_SEC`（默认 600s）：冷却期内只走不压思考的那一次，
-    而它一定会被对冲（`_hedge`）追过去 —— 慢腿赢了也没关系，它本来就只是兜底。
-
-    2026-11-29 再改：①压思考**超时**时连"不压思考那一跑"也不再试（11-09 定的规矩：
-    超时就不再试第二种写法）—— 原来首腿 20s 超时后，老路径 `to_japanese` 还会再打一次
-    不压思考的，一句话白等 40s；②首腿彻底没成时走 `_magpie_second` 那条串行退路。
-    """
+def _magpie_try_primary(text: str, model: str, prompt: str | None = None,
+                        *, timeout: float | None = None) -> str:
+    """打一次 magpie 首腿（只打一次）。成功则清首腿冷却；超时/5xx/429 不冷却压思考。"""
     global _magpie_down_until, _magpie_compress_down_until
     now = time.time()
-    if now < _magpie_down_until:
-        return _magpie_second(text, model, prompt)
     base = {"model": model, "stream": False,
             "messages": [{"role": "system", "content": prompt or TRANSLATE_PROMPT},
                          {"role": "user", "content": text}]}
     compress = (bool(MAGPIE_EFFORT) and MAGPIE_EFFORT.lower() not in ("0", "off", "default")
                 and now >= _magpie_compress_down_until)
     if compress:
-        txt, why = _magpie_once(dict(base, reasoning_effort=MAGPIE_EFFORT))
+        txt, why = _magpie_once(dict(base, reasoning_effort=MAGPIE_EFFORT), timeout=timeout)
         if txt:
+            _magpie_down_until = 0.0
             return txt
-        _magpie_compress_down_until = time.time() + MAGPIE_COMPRESS_DOWN_SEC
-        print("[translate] magpie 压思考没成（%s），%.0fs 内不再压思考，本句直接换下一腿"
-              % (why, MAGPIE_COMPRESS_DOWN_SEC), flush=True)
         _tlog(f"magpie {model} 压思考失败 source={text_meta(text)} : {why}")
-        if why == "TimeoutError":
-            # 11-09：超时之后本句不再试第二种写法（那一跑是带思考的 11~19s，纯白等）
+        if _magpie_is_transient_err(why):
+            # 2026-12-08：超时/5xx/429 是上游慢或瞬态故障，不是不认 reasoning_effort；
+            # 别冷却压思考 600s（否则后续 10 分钟退成不压思考的慢请求，越容易再次超时）。
             _magpie_down_until = time.time() + MAGPIE_DOWN_SEC
-            print("[translate] magpie %s 压思考超时 ⇒ 本句不再试不压思考那一跑，直接走退路"
-                  % model, flush=True)
-        return _magpie_second(text, model, prompt)
-    txt, why = _magpie_once(base)
+            print("[translate] magpie %s 压思考没成（%s）⇒ 保留压思考、不试不压思考那一跑，直接走退路"
+                  % (model, why), flush=True)
+        else:
+            _magpie_compress_down_until = time.time() + MAGPIE_COMPRESS_DOWN_SEC
+            print("[translate] magpie 压思考没成（%s），%.0fs 内不再压思考，本句直接换下一腿"
+                  % (why, MAGPIE_COMPRESS_DOWN_SEC), flush=True)
+        return ""
+    txt, why = _magpie_once(base, timeout=timeout)
     if txt:
+        _magpie_down_until = 0.0
         return txt
     _magpie_down_until = time.time() + MAGPIE_DOWN_SEC
     print(f"[translate] magpie {model} 失败（{why}），{MAGPIE_DOWN_SEC:.0f}s 内先走老腿", flush=True)
     _tlog(f"magpie {model} 最终失败 source={text_meta(text)} : {why}")
+    return ""
+
+
+def _ask_magpie(text: str, model: str, prompt: str | None = None) -> str:
+    """走 magpie 的 OpenAI 口（/chat/completions）。串行：首腿 → 退路，绝不并发。
+
+    2026-11-10：压思考失败（400 / 空译文）**不再原样重跑同一条腿**，冷却压思考后立刻换腿。
+    2026-11-29：首腿失败后串行换 `_magpie_second` 退路；压思考超时直接置首腿冷却走退路。
+    2026-12-08：根治「双腿同时超时后 60s 内所有句子 0ms 判死」：
+      ① 超时与 5xx/429 不再把压思考冷却 600s；
+      ② 冷却只用于「优先走健康腿」：当首腿与退路都在冷却、且没有 CC/DeepSeek/Codex 外部腿时，
+         绝不 0ms 返回空串，而是用 `min(MAGPIE_TIMEOUT, MAGPIE_PROBE_CAP)` 探一次首腿，
+         一成功立刻清首腿冷却；坏掉的退路继续保持冷却，不每句白等。
+    """
+    now = time.time()
+    if now < _magpie_down_until:
+        fb = MAGPIE_FALLBACK_MODEL
+        if fb and fb != model and now >= _magpie_fb_down_until:
+            return _magpie_second(text, model, prompt)
+        if _has_other_translate_leg():
+            return ""
+        probe_timeout = min(MAGPIE_TIMEOUT, MAGPIE_PROBE_CAP)
+        print("[translate] magpie 首腿与退路均在冷却且无外部退路 ⇒ 探一次首腿 %s（超时 %.0fs）"
+              % (model, probe_timeout), flush=True)
+        return _magpie_try_primary(text, model, prompt, timeout=probe_timeout)
+    txt = _magpie_try_primary(text, model, prompt)
+    if txt:
+        return txt
     return _magpie_second(text, model, prompt)
 
 
@@ -943,6 +989,8 @@ _CODEX_MISSING_LOCK = threading.Lock()
 
 
 def _codex_available() -> bool:
+    if not CODEX_BIN:
+        return False
     if os.path.isfile(CODEX_BIN):
         return True
     global _CODEX_MISSING_LOGGED

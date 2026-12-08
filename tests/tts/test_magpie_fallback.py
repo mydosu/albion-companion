@@ -15,16 +15,20 @@ Command Code 那边有 Cloudflare 的浏览器签名检查（error 1010），`Py
    原来首腿 20s 超时后 `to_japanese` 还会再打一次，一句话白等 40s。
 """
 from pathlib import Path
+import asyncio
 import io
 import json
 import os
 import sys
+import time
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tts/irodori"), str(ROOT / "tts/stream")]
 import bridge
+import bridge_v2
 
 
 class _Resp(io.BytesIO):
@@ -125,6 +129,125 @@ class MagpieFallback(unittest.TestCase):
             bridge._ask_magpie("早啊。", "commandcode/ds")
         self.assertEqual(bridge._magpie_down_until, 0.0)
         self.assertGreater(bridge._magpie_compress_down_until, 0.0)
+
+    # ---- 4. 2026-12-08：双腿超时后不得 0ms 判死后续句子 -----------------------------
+    def _prod_env(self):
+        """贴近 2026-12-08 生产配置：固定 magpie 首腿 + grok 串行退路 + 关 CC 直连 + 无 Codex。"""
+        return {
+            "TTS_TRANSLATE_ROUTE_PROVIDER": "magpie",
+            "TTS_TRANSLATE_ROUTE_MODEL": "commandcode/deepseek/deepseek-v4.1-flash",
+            "TTS_TRANSLATE_CC_FALLBACK": "0",
+        }
+
+    def _mk_req(self, unit_id, text):
+        return bridge_v2.PrepareRequest(
+            session_id="s-turn", generation=1, unit_id=unit_id, voice="albion",
+            source_range=(0, len(text)), speech_text=text, plan_version=4)
+
+    def test_both_legs_timeout_unit0_retries_and_recovers_in_same_turn(self):
+        """首句首腿超时 + 退路超时 ⇒ 本句重试探活首腿即恢复，后续句直接走首腿（不再踩坏退路）。"""
+        calls = []
+        in_flight = [0]
+        max_in_flight = [0]
+
+        def fake_once(payload, timeout=None):
+            in_flight[0] += 1
+            max_in_flight[0] = max(max_in_flight[0], in_flight[0])
+            try:
+                calls.append((payload["model"], payload.get("reasoning_effort"), timeout))
+                if len(calls) == 1:
+                    return "", "TimeoutError"      # 首句第 1 次首腿超时
+                if payload["model"] == "grok-2/grok-4.7":
+                    return "", "TimeoutError"      # 退路也超时（进入冷却）
+                return '{"ja":"指揮官、お疲れ様です。","arousal":0.3,"intensity":0.4,"valence":0.5,"phonation":"voiced"}', ""
+            finally:
+                in_flight[0] -= 1
+
+        svc = bridge_v2.PrepareService(translate=bridge.to_japanese, translate_ex=bridge.to_japanese_ex)
+        with patch.dict(os.environ, self._prod_env(), clear=False), \
+                patch.object(bridge, "HEDGE_S", 0.0), \
+                patch.object(bridge, "CODEX_BIN", ""), \
+                patch.object(bridge, "MAGPIE_TIMEOUT", 20.0), \
+                patch.object(bridge, "MAGPIE_FALLBACK_MODEL", "grok-2/grok-4.7"), \
+                patch.object(bridge, "MAGPIE_FALLBACK_TIMEOUT", 20.0), \
+                patch.object(bridge, "_magpie_once", side_effect=fake_once):
+            r0 = asyncio.run(svc._translate_unit(self._mk_req("u:0", "指挥官，辛苦啦。"), time.monotonic()))
+            r1 = asyncio.run(svc._translate_unit(self._mk_req("u:1", "先歇一会儿吧。"), time.monotonic()))
+
+        self.assertEqual(r0.status, "ready")
+        self.assertEqual(r1.status, "ready")
+        self.assertEqual(max_in_flight[0], 1, "两条付费腿必须严格串行，不得并发")
+        # 顺序：首腿超时 -> 退路超时 -> 本句探活首腿(超时封顶 15s，仍带 reasoning_effort=low) -> 下一句直接走首腿
+        self.assertEqual([c[0] for c in calls], [
+            "commandcode/deepseek/deepseek-v4.1-flash",
+            "grok-2/grok-4.7",
+            "commandcode/deepseek/deepseek-v4.1-flash",
+            "commandcode/deepseek/deepseek-v4.1-flash",
+        ])
+        self.assertEqual(calls[2][1], "low", "超时后不该关闭压思考")
+        self.assertEqual(calls[2][2], bridge.MAGPIE_PROBE_CAP, "探活超时应封顶，避免总耗时越过 60s")
+        self.assertEqual(bridge._magpie_down_until, 0.0, "首腿恢复后应立即清除首腿冷却")
+        self.assertGreater(bridge._magpie_fb_down_until, 0.0, "坏掉的退路仍应保持冷却")
+
+    def test_unit0_total_failure_does_not_0ms_kill_subsequent_units(self):
+        """首句双腿全超时且探活仍挂 ⇒ 首句失败，但后两句绝不 0ms 判死，首腿一恢复立刻出译文。"""
+        calls = []
+
+        def fake_once(payload, timeout=None):
+            calls.append((payload["model"], payload.get("reasoning_effort"), timeout))
+            # 前 3 次全超时：u0 首腿 + u0 退路 + u0 重试探活首腿；第 4 次（u1 探活）首腿恢复
+            if len(calls) <= 3:
+                return "", "TimeoutError"
+            if payload["model"] == "grok-2/grok-4.7":
+                return "", "HTTPError(502)"
+            return '{"ja":"はい、指揮官。","arousal":0.2,"intensity":0.3,"valence":0.4,"phonation":"voiced"}', ""
+
+        svc = bridge_v2.PrepareService(translate=bridge.to_japanese, translate_ex=bridge.to_japanese_ex)
+        with patch.dict(os.environ, self._prod_env(), clear=False), \
+                patch.object(bridge, "HEDGE_S", 0.0), \
+                patch.object(bridge, "CODEX_BIN", ""), \
+                patch.object(bridge, "MAGPIE_TIMEOUT", 20.0), \
+                patch.object(bridge, "MAGPIE_FALLBACK_MODEL", "grok-2/grok-4.7"), \
+                patch.object(bridge, "MAGPIE_FALLBACK_TIMEOUT", 20.0), \
+                patch.object(bridge, "_magpie_once", side_effect=fake_once):
+            r0 = asyncio.run(svc._translate_unit(self._mk_req("u:0", "第一句。"), time.monotonic()))
+            r1 = asyncio.run(svc._translate_unit(self._mk_req("u:1", "第二句。"), time.monotonic()))
+            r2 = asyncio.run(svc._translate_unit(self._mk_req("u:2", "第三句。"), time.monotonic()))
+
+        self.assertEqual(r0.status, "failed")
+        self.assertEqual(r1.status, "ready", "第 2 句必须重新探活首腿，不能被冷却 0ms 判死")
+        self.assertEqual(r2.status, "ready", "首腿恢复后第 3 句应直接成功")
+        self.assertEqual([c[0] for c in calls], [
+            "commandcode/deepseek/deepseek-v4.1-flash",
+            "grok-2/grok-4.7",
+            "commandcode/deepseek/deepseek-v4.1-flash",
+            "commandcode/deepseek/deepseek-v4.1-flash",
+            "commandcode/deepseek/deepseek-v4.1-flash",
+        ])
+        self.assertEqual([c[1] for c in calls if c[0] != "grok-2/grok-4.7"], ["low", "low", "low", "low"])
+
+    def test_magpie_once_classifies_http_code_and_wrapped_timeout(self):
+        """HTTP 502 带状态码且不关压思考；URLError(TimeoutError) 归一化成 TimeoutError。"""
+        err502 = urllib.error.HTTPError("http://127.0.0.1:3425/v1/chat/completions", 502, "Bad Gateway", {}, None)
+        with patch("urllib.request.urlopen", side_effect=err502):
+            self.assertEqual(bridge._magpie_once({"model": "m", "messages": []}), ("", "HTTPError(502)"))
+        err_wrap = urllib.error.URLError(TimeoutError("timed out"))
+        with patch("urllib.request.urlopen", side_effect=err_wrap):
+            self.assertEqual(bridge._magpie_once({"model": "m", "messages": []}), ("", "TimeoutError"))
+
+        with patch.object(bridge, "MAGPIE_FALLBACK_MODEL", ""), \
+                patch.object(bridge, "_magpie_once", return_value=("", "HTTPError(502)")):
+            self.assertEqual(bridge._ask_magpie("早啊。", "commandcode/ds"), "")
+        self.assertGreater(bridge._magpie_down_until, 0.0)
+        self.assertEqual(bridge._magpie_compress_down_until, 0.0, "502 是上游瞬态故障，不该关掉压思考")
+
+    def test_unconfigured_codex_bin_stays_quiet(self):
+        """未配置 TTS_TRANSLATE_CODEX_BIN 时静默返回 False，不再打印误导性的文件不存在日志。"""
+        with patch.object(bridge, "CODEX_BIN", ""), \
+                patch.object(bridge, "_CODEX_MISSING_LOGGED", False), \
+                patch("builtins.print") as printed:
+            self.assertFalse(bridge._codex_available())
+            printed.assert_not_called()
 
 
 if __name__ == "__main__":

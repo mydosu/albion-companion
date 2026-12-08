@@ -149,8 +149,9 @@ class BrainRouteTest(unittest.TestCase):
                 bridge._magpie_compress_down_until = 0.0
 
     def test_magpie_cooldown_skips_compress_then_plain_then_down(self):
-        """压思考失败 ⇒ 压思考冷却、整腿不冷却；再不压思考那次也失败 ⇒ 整腿冷却 60s。"""
+        """压思考失败 ⇒ 压思考冷却、整腿不冷却；再不压思考那次也失败 ⇒ 整腿冷却 60s（有老腿时跳过）。"""
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
+                patch.object(bridge, "_cc_keys", return_value=["k"]), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=OSError("down")) as up:
             bridge._magpie_down_until = 0.0
             bridge._magpie_compress_down_until = 0.0
@@ -161,14 +162,14 @@ class BrainRouteTest(unittest.TestCase):
                 self.assertEqual(bridge._ask_magpie("再见。", "m"), "")      # 冷却期 → 只走原样
                 self.assertEqual(up.call_count, 2)
                 self.assertGreater(bridge._magpie_down_until, 0.0)          # 整条腿也冷却了
-                self.assertEqual(bridge._ask_magpie("第三句。", "m"), "")   # 整腿冷却 → 一次都不打
+                self.assertEqual(bridge._ask_magpie("第三句。", "m"), "")   # 有外部老腿 ⇒ 整腿冷却期内跳过
                 self.assertEqual(up.call_count, 2)
             finally:
                 bridge._magpie_down_until = 0.0
                 bridge._magpie_compress_down_until = 0.0
 
     def test_magpie_timeout_skips_second_variant_and_cools_down(self):
-        """超时同样只打一次，且把压思考冷却掉（两次 40s 会吃光 9885 的 60s 准备窗口）。"""
+        """超时只打一次并冷却首腿，但不把压思考冷却 600s（超时≠上游不认 reasoning_effort）。"""
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=TimeoutError("timed out")) as up:
             bridge._magpie_down_until = 0.0
@@ -177,13 +178,14 @@ class BrainRouteTest(unittest.TestCase):
                 started = time.time()
                 self.assertEqual(bridge._ask_magpie("你好。", "m"), "")
                 self.assertEqual(up.call_count, 1)          # 只打一次，不试「原样」变体
-                self.assertGreater(bridge._magpie_compress_down_until, started)
+                self.assertGreater(bridge._magpie_down_until, started)
+                self.assertEqual(bridge._magpie_compress_down_until, 0.0)
             finally:
                 bridge._magpie_down_until = 0.0
                 bridge._magpie_compress_down_until = 0.0
 
     def test_magpie_urlerror_timeout_also_skips_second_variant(self):
-        """urllib 把超时包进 URLError.reason 时同样算超时。"""
+        """urllib 把超时包进 URLError.reason 时同样按超时处理：只打一次、置首腿冷却、不关压思考。"""
         err = urllib.error.URLError(TimeoutError("timed out"))
         with patch.dict(os.environ, {"TTS_TRANSLATE_MAGPIE_EFFORT": "low"}), \
                 patch.object(bridge.urllib.request, "urlopen", side_effect=err) as up:
@@ -192,6 +194,8 @@ class BrainRouteTest(unittest.TestCase):
             try:
                 self.assertEqual(bridge._ask_magpie("你好。", "m"), "")
                 self.assertEqual(up.call_count, 1)
+                self.assertGreater(bridge._magpie_down_until, 0.0)
+                self.assertEqual(bridge._magpie_compress_down_until, 0.0)
             finally:
                 bridge._magpie_down_until = 0.0
                 bridge._magpie_compress_down_until = 0.0

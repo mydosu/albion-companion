@@ -653,6 +653,9 @@ PREFETCH_DEPTH = max(0, _env_int("ALBION_PREFETCH_DEPTH", 2))
 DEFAULT_SESSION_WINDOW = max(2, _env_int("ALBION_SESSION_WINDOW", PREFETCH_DEPTH + 1))
 # 全局在途翻译数：深度 2 时正好让两个预取并排跑（与改前一样是 2，不给上游加压力）。
 DEFAULT_MAX_IN_FLIGHT = max(2, _env_int("ALBION_TRANSLATE_IN_FLIGHT", PREFETCH_DEPTH))
+# 空译文重试的时间闸（2026-12-08）：9885 的 prepare_timeout=60s，bridge 全腿冷却探活上限 15s；
+# 第一趟已经耗时 >= 43s 时不再发起第二趟，免得总耗时越过 60s 把 9885 拖成 ReadTimeout。
+EMPTY_RETRY_MAX_ELAPSED = 43.0
 
 
 class PrepareService:
@@ -735,6 +738,7 @@ class PrepareService:
         # 单句**送含标点的原文**（与旧桥 bridge.py:191-203 一致：问号/感叹号影响译文语气）；
         # 多句才逐句送（旧桥同样逐句，只是它会把空译文静默丢掉）。
         inputs = [text] if len(segs) <= 1 else segs
+        t_unit = time.monotonic()
         async def tr(seg):
             async with self._sem:
                 self._in_flight += 1
@@ -747,7 +751,7 @@ class PrepareService:
                             ja, emo = await asyncio.to_thread(self._translate, seg), None
                         return (ja or "").strip(), emo
                     ja, emo = await once()
-                    if not ja:
+                    if not ja and (time.monotonic() - t_unit) < EMPTY_RETRY_MAX_ELAPSED:
                         ja, emo = await once()
                     return ja, emo
                 finally:
