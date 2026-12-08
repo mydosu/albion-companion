@@ -8,7 +8,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tts/irodori"), str(ROOT / "tts/stream")]
 import bridge
 
-LEGS = [("group/ds", True), ("commandcode/deepseek/deepseek-v4.1-flash", False)]
+# 参数 swap：group/ds 不带 effort、DS 带 low（对照组）；默认：group/ds 带 low、DS 不带（上一轮）
+SWAP = "swap" in sys.argv[1:]
+LEGS = [("group/ds", SWAP is False), ("commandcode/deepseek/deepseek-v4.1-flash", SWAP)]
 ZH = ["指挥官，早上好，今天也要好好吃早饭哦。",
       "这么晚了还在看文件，要不要先休息一下，我去给你泡杯热茶？",
       "嗯，我知道了，这件事交给我吧，一定不会让你失望的。",
@@ -38,7 +40,7 @@ for kind, text, prompt in jobs:
             ok = bool(txt)
         rows.append(dict(kind=kind, model=model, sec=round(dt, 2), ok=ok, why=why, out_len=len(txt)))
         print(kind, model, round(dt, 2), ok, why, flush=True)
-out = ROOT / "tests/output/translate_leg_bench_20261208.json"
+out = ROOT / ("tests/output/translate_leg_bench_20261208%s.json" % ("_swap" if SWAP else ""))
 out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
 for model, _ in LEGS:
     s = sorted(r["sec"] for r in rows if r["model"] == model)
