@@ -779,18 +779,46 @@ def _magpie_once(payload, timeout: float | None = None) -> tuple:
                                  headers={"Content-Type": "application/json",
                                           "User-Agent": MAGPIE_USER_AGENT,
                                           "Authorization": "Bearer " + MAGPIE_KEY})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout or MAGPIE_TIMEOUT) as resp:
-            out = json.loads(resp.read().decode("utf-8"))
-        msg = ((out.get("choices") or [{}])[0] or {}).get("message") or {}
-        txt = str(msg.get("content") or "").strip()
-        return (txt, "") if txt else ("", "空译文")
-    except Exception as e:                  # noqa: BLE001 - 翻译失败不该让整条链路 500
+    limit = timeout or MAGPIE_TIMEOUT
+    end = _mono() + limit
+    box: dict = {}
+
+    def _work():
+        # 2026-12-08：urlopen 的 timeout 只是单次 socket 读的超时；服务端先回响应头再涓流/挂住
+        # 能拖过腿超时（11-29 group/ds 实测 3.2s 首字节后 174s 零 token）。这里按墙钟截止：
+        # body 用 read1 分块、每块检查 end；调用方另外 join(limit) 兜底，到点就放弃。
+        try:
+            with urllib.request.urlopen(req, timeout=limit) as resp:
+                chunks = []
+                while True:
+                    if _mono() >= end:
+                        raise TimeoutError("wall-clock deadline")
+                    b = resp.read1(65536)
+                    if not b:
+                        break
+                    chunks.append(b)
+            box["out"] = json.loads(b"".join(chunks).decode("utf-8"))
+        except BaseException as e:          # noqa: BLE001 - 交回调用线程分类
+            box["err"] = e
+
+    th = threading.Thread(target=_work, name="magpie-once", daemon=True)
+    th.start()
+    th.join(limit)
+    # shortcut: 到点后工作线程不能被强杀，只靠分块检查/单次读超时自行退出，涓流下可能多活一会儿；换 http.client 持 socket 可强杀时再升级
+    if th.is_alive():
+        return "", "TimeoutError"
+    e = box.get("err")
+    if e is not None:                       # 翻译失败不该让整条链路 500
         if _is_timeout_error(e):
             return "", "TimeoutError"
         if isinstance(e, urllib.error.HTTPError):
             return "", f"HTTPError({e.code})"
         return "", type(e).__name__
+    out = box.get("out")
+    out = out if isinstance(out, dict) else {}
+    msg =((out.get("choices") or [{}])[0] or {}).get("message") or {}
+    txt = str(msg.get("content") or "").strip()
+    return (txt, "") if txt else ("", "空译文")
 
 
 def _has_other_translate_leg() -> bool:
