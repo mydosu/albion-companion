@@ -22,6 +22,7 @@ client key 与管理凭据/token 只在运行时现读现用，绝不写进日�
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 import json
 import os
 import re
@@ -41,6 +42,7 @@ DEFAULT_ADMIN_CONFIG = Path("/root/grok-pool/grok2api/config.yaml")
 DEFAULT_ADMIN_ENV = Path("/root/grok-pool/.env")
 ALERT_AFTER_S = 600                                      # 连续断满 10 分钟发第一次
 MIN_VALID_BUILD_TOKENS = 1                               # grok_build 有效（未过期）令牌数低于此阈值算断
+ADMIN_REFRESH_COOKIE = "grok2api_admin_refresh"          # 与 grok2api adminsession.RefreshCookieName 一致
 PROBE_TIMEOUT = 10
 USER_AGENT = "albion-pool-probe/1.0"
 
@@ -189,8 +191,25 @@ def _build_opener(opener=None):
     return opener or urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def _json_request(url, *, method="GET", payload=None, token="", opener=None, timeout=PROBE_TIMEOUT):
-    """调用本地 grok2api JSON 接口。返回 (data, err_reason)。绝不把凭据写入错误串。"""
+def _extract_refresh_cookie(headers):
+    """从 login 响应的 Set-Cookie 中取出 grok2api_admin_refresh（只留在内存，用于注销会话）。"""
+    if headers is None:
+        return ""
+    raw_list = headers.get_all("Set-Cookie") if hasattr(headers, "get_all") else None
+    for raw in raw_list or []:
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except Exception:                                     # noqa: BLE001
+            continue
+        morsel = jar.get(ADMIN_REFRESH_COOKIE)
+        if morsel is not None and morsel.value:
+            return morsel.value
+    return ""
+
+
+def _json_request(url, *, method="GET", payload=None, token="", opener=None, timeout=PROBE_TIMEOUT, with_headers=False):
+    """调用本地 grok2api JSON 接口。返回 (data, err_reason) 或 (data, headers, err_reason)。绝不把凭据写入错误串。"""
     headers = {"User-Agent": USER_AGENT}
     body = None
     if payload is not None:
@@ -202,13 +221,16 @@ def _json_request(url, *, method="GET", payload=None, token="", opener=None, tim
     try:
         with _build_opener(opener).open(req, timeout=timeout) as resp:
             if resp.status != 200:
-                return None, "status=%d" % resp.status
+                err = "status=%d" % resp.status
+                return (None, None, err) if with_headers else (None, err)
             raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw or "{}"), None
+            parsed = json.loads(raw or "{}")
+            return (parsed, resp.headers, None) if with_headers else (parsed, None)
     except ValueError:
-        return None, "invalid_json"
+        return (None, None, "invalid_json") if with_headers else (None, "invalid_json")
     except Exception as exc:                                  # noqa: BLE001
-        return None, _reason(exc)
+        err = _reason(exc)
+        return (None, None, err) if with_headers else (None, err)
 
 
 def probe(base, key="", *, opener=None, timeout=PROBE_TIMEOUT):
@@ -226,16 +248,17 @@ def probe(base, key="", *, opener=None, timeout=PROBE_TIMEOUT):
 
 
 def admin_login(origin, username, password, *, opener=None, timeout=PROBE_TIMEOUT):
-    """换取临时管理 accessToken（只留在内存）。返回 (token, err_reason)。"""
-    data, err = _json_request(
+    """换取临时管理 accessToken 与 refreshToken（均只留在内存）。返回 (access_token, refresh_token, err_reason)。"""
+    data, resp_headers, err = _json_request(
         origin.rstrip("/") + "/api/admin/v1/auth/login",
         method="POST",
         payload={"username": username, "password": password},
         opener=opener,
         timeout=timeout,
+        with_headers=True,
     )
     if err:
-        return "", err
+        return "", "", err
     inner = data.get("data") if isinstance(data, dict) else None
     if not isinstance(inner, dict):
         inner = data if isinstance(data, dict) else {}
@@ -243,8 +266,28 @@ def admin_login(origin, username, password, *, opener=None, timeout=PROBE_TIMEOU
     tok = str(tokens.get("accessToken") or tokens.get("access_token")
               or inner.get("accessToken") or inner.get("access_token") or "")
     if not tok:
-        return "", "missing_token"
-    return tok, None
+        return "", "", "missing_token"
+    refresh_tok = str(
+        tokens.get("refreshToken")
+        or tokens.get("refresh_token")
+        or inner.get("refreshToken")
+        or inner.get("refresh_token")
+        or _extract_refresh_cookie(resp_headers)
+        or ""
+    )
+    return tok, refresh_tok, None
+
+
+def admin_logout(origin, refresh_token, *, opener=None, timeout=PROBE_TIMEOUT):
+    """注销本次临时管理会话（POST /api/admin/v1/auth/logout，带 refreshToken）。返回 err_reason 或 None。"""
+    _, err = _json_request(
+        origin.rstrip("/") + "/api/admin/v1/auth/logout",
+        method="POST",
+        payload={"refreshToken": refresh_token},
+        opener=opener,
+        timeout=timeout,
+    )
+    return err
 
 
 def check_egress(origin, token, *, opener=None, timeout=PROBE_TIMEOUT):
@@ -370,15 +413,23 @@ def probe_all(
         checks["tokens"] = {"ok": False, "valid": 0, "active": 0, "total": 0, "min_valid": min_valid, "reason": "admin_config_missing"}
         return False, "出口: admin_config_missing; 账号令牌: admin_config_missing", checks
 
-    token, login_err = admin_login(origin, user, pw, opener=opener, timeout=timeout)
+    token, refresh_token, login_err = admin_login(origin, user, pw, opener=opener, timeout=timeout)
     if login_err:
         err_tag = "admin_auth_" + login_err
         checks["egress"] = {"ok": False, "healthy": 0, "total": 0, "unhealthy": [], "reason": err_tag}
         checks["tokens"] = {"ok": False, "valid": 0, "active": 0, "total": 0, "min_valid": min_valid, "reason": err_tag}
         return False, "出口: %s; 账号令牌: %s" % (err_tag, err_tag), checks
 
-    egress = check_egress(origin, token, opener=opener, timeout=timeout)
-    tokens = check_tokens(origin, token, now_ts=now_ts, min_valid=min_valid, opener=opener, timeout=timeout)
+    try:
+        egress = check_egress(origin, token, opener=opener, timeout=timeout)
+        tokens = check_tokens(origin, token, now_ts=now_ts, min_valid=min_valid, opener=opener, timeout=timeout)
+    finally:
+        if refresh_token:
+            logout_err = admin_logout(origin, refresh_token, opener=opener, timeout=timeout)
+            if logout_err:
+                brain_alert.log("grok pool admin logout failed reason=%s" % logout_err)
+        else:
+            brain_alert.log("grok pool admin logout skipped reason=missing_refresh_token")
     checks["egress"] = egress
     checks["tokens"] = tokens
 

@@ -45,6 +45,7 @@ API_KEY = "test-key-not-real"
 ADMIN_USER = "admin-test"
 ADMIN_PASS = "admin-pass-not-real"
 ADMIN_TOKEN = "admin-jwt-not-real"
+ADMIN_REFRESH = "admin-refresh-not-real"
 
 # Clock 默认 1_700_000_000 (2023-11-14T22:13:20Z)
 FUTURE_EXP = "2023-11-15T04:13:20.563777719Z"
@@ -93,17 +94,21 @@ class StubPool:
     def __init__(self, key=API_KEY):
         self.key = key
         self.mode = "ok"
+        self.logout_mode = "ok"
         self.egress_nodes = _default_nodes()
         self.accounts = _default_accounts()
         self.seen = []
+        self.logouts = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def _send_json(self, code, obj):
+            def _send_json(self, code, obj, extra_headers=None):
                 body = json.dumps(obj).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
+                for hk, hv in (extra_headers or []):
+                    self.send_header(hk, hv)
                 self.end_headers()
                 try:
                     self.wfile.write(body)
@@ -120,9 +125,24 @@ class StubPool:
                     except ValueError:
                         body = {}
                     if body.get("username") == ADMIN_USER and body.get("password") == ADMIN_PASS:
-                        self._send_json(200, {"data": {"tokens": {"accessToken": ADMIN_TOKEN}}})
+                        cookies = [
+                            ("Set-Cookie", f"grok2api_admin_access={ADMIN_TOKEN}; Path=/api/admin/v1; HttpOnly"),
+                            ("Set-Cookie", f"grok2api_admin_refresh={ADMIN_REFRESH}; Path=/api/admin/v1/auth; HttpOnly"),
+                        ]
+                        self._send_json(200, {"data": {"tokens": {"accessToken": ADMIN_TOKEN}}}, extra_headers=cookies)
                     else:
                         self._send_json(401, {"error": "invalid credentials"})
+                    return
+                if self.path == "/api/admin/v1/auth/logout":
+                    try:
+                        body = json.loads(raw.decode("utf-8"))
+                    except ValueError:
+                        body = {}
+                    outer.logouts.append(body.get("refreshToken"))
+                    if outer.logout_mode == "fail":
+                        self._send_json(503, {"error": "authRuntimeUnavailable"})
+                    else:
+                        self._send_json(200, {"data": {"loggedOut": True}})
                     return
                 self._send_json(404, {"error": "not found"})
 
@@ -159,6 +179,7 @@ class StubPool:
 
     def reset_healthy(self):
         self.mode = "ok"
+        self.logout_mode = "ok"
         self.egress_nodes = _default_nodes()
         self.accounts = _default_accounts()
 
@@ -384,10 +405,10 @@ def check_no_key_leak(tmp, stub):
         pool_probe.main(["--print-state"], **kw)
     printed = out.getvalue().strip()
     everything = raw + "\n" + printed + "\n" + "\n".join(logs(tmp)) + "\n".join(t for _, t in post.calls)
-    for secret in (API_KEY, ADMIN_PASS, ADMIN_TOKEN):
+    for secret in (API_KEY, ADMIN_PASS, ADMIN_TOKEN, ADMIN_REFRESH):
         assert secret not in everything, "凭据漏出去了：%s" % secret
     assert json.loads(raw) and json.loads(printed)  # 还是合法 JSON
-    print("9) client key / 管理密码 / 管理 token 均不进 state / 日志 / --print-state / 告警正文 OK")
+    print("9) client key / 管理密码 / accessToken / refreshToken 均不进 state / 日志 / --print-state / 告警正文 OK")
 
 
 # ── 10) 出口不通 → 断，恢复发恢复消息 ───────────────────────────────────────
@@ -487,6 +508,43 @@ def check_all_ok_and_combined_failure(tmp, stub):
     print("12) 全部正常 → ok（.env 兜底凭据可用）且出口+令牌双项异常同时写出 OK")
 
 
+# ── 13) 管理会话结束注销 & logout 失败不影响结论 ────────────────────────────
+def check_admin_logout(tmp, stub):
+    stub.reset_healthy()
+    stub.logouts.clear()
+    root, admin_cfg, admin_env = setup(tmp, stub.base)
+    clock, post = Clock(), Post()
+    kw = dict(now=clock, post=post, root=root, admin_config=admin_cfg, admin_env=admin_env)
+
+    # a) 正常检查结束后调用 logout 且带对 refreshToken
+    pool_probe.main(**kw)
+    assert state(root)["ok"] is True, state(root)
+    assert stub.logouts == [ADMIN_REFRESH], stub.logouts
+
+    # b) 检查判异常时，finally 里仍然会调用 logout
+    stub.egress_nodes = [{"id": "1", "name": "privado-dfw-build", "enabled": True, "probeStatus": "unhealthy"}]
+    clock.now += 60
+    pool_probe.main(**kw)
+    assert state(root)["ok"] is False, state(root)
+    assert stub.logouts == [ADMIN_REFRESH, ADMIN_REFRESH], stub.logouts
+
+    # c) logout 返回 503 失败：不改变 ok 结论、不发告警、记一次失败日志且不泄露 token
+    stub.reset_healthy()
+    stub.logout_mode = "fail"
+    stub.logouts.clear()
+    root, admin_cfg, admin_env = setup(tmp, stub.base)
+    post = Post()
+    kw = dict(now=clock, post=post, root=root, admin_config=admin_cfg, admin_env=admin_env)
+    pool_probe.main(**kw)
+    st = state(root)
+    assert st["ok"] is True and st["reason"] is None and post.calls == [], (st, post.calls)
+    assert stub.logouts == [ADMIN_REFRESH], stub.logouts
+    logout_lines = [line for line in logs(tmp) if "grok pool admin logout failed" in line]
+    assert len(logout_lines) == 1 and "reason=status=503" in logout_lines[0], logout_lines
+    assert ADMIN_REFRESH not in logout_lines[0], logout_lines[0]
+    print("13) 检查结束必调 logout（成功/异常路径均触发），logout 失败只记一次日志且不改变 ok 结论 OK")
+
+
 def main():
     tests = [
         check_down_flow,
@@ -497,6 +555,7 @@ def main():
         check_egress_down_and_recover,
         check_tokens_expired_and_recover,
         check_all_ok_and_combined_failure,
+        check_admin_logout,
     ]
     passed = 0
     failed = 0
