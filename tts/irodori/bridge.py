@@ -705,6 +705,9 @@ MAGPIE_FALLBACK_MODEL = os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_MODEL", ""
 MAGPIE_FALLBACK_TIMEOUT = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_TIMEOUT")
                                 or os.environ.get("TTS_TRANSLATE_MAGPIE_TIMEOUT", "40"))
 MAGPIE_FALLBACK_DOWN_SEC = float(os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_COOLDOWN", "60"))
+# 退路压思考（2026-12-08）：空串＝退路请求不带 reasoning_effort（原行为）；设了就原样发给退路。
+# 实测 group/ds 不带 effort p50 13.5s/max 44s，带 low 9.95s/13.2s。不复用首腿的压思考冷却——退路只管发这一个字段。
+MAGPIE_FALLBACK_EFFORT = os.environ.get("TTS_TRANSLATE_MAGPIE_FALLBACK_EFFORT", "").strip()
 # 单句统一截止预算（2026-12-08）：留 5s 余量低于 9885 的 prepare_timeout(60s) 与 caption_timeout(45s)。
 # 截止前按「首腿 ↔ 退路」严格串行轮换，每次尝试超时取 min(该腿超时, 剩余时间)，剩余 <5s 即停。
 MAGPIE_BUDGET = float(os.environ.get("TTS_TRANSLATE_MAGPIE_BUDGET", "55"))
@@ -863,6 +866,8 @@ def _magpie_try_fallback(text: str, model: str, fb: str, prompt: str | None = No
     payload = {"model": fb, "stream": False,
                "messages": [{"role": "system", "content": prompt or TRANSLATE_PROMPT},
                             {"role": "user", "content": text}]}
+    if MAGPIE_FALLBACK_EFFORT:
+        payload["reasoning_effort"] = MAGPIE_FALLBACK_EFFORT
     txt, why = _magpie_once(payload, timeout=timeout or MAGPIE_FALLBACK_TIMEOUT)
     if txt:
         if _looks_rejected(text, txt):

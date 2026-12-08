@@ -462,6 +462,25 @@ class MagpieFallback(unittest.TestCase):
             self.assertFalse(bridge._codex_available())
             printed.assert_not_called()
 
+    # ---- 4. 退路压思考（FALLBACK_EFFORT，2026-12-08） --------------------------------
+    def _fallback_payload(self, effort):
+        seen = []
+
+        def fake_once(payload, timeout=None):
+            seen.append(payload)
+            return "おはよう。", ""
+
+        with patch.object(bridge, "MAGPIE_FALLBACK_EFFORT", effort),                 patch.object(bridge, "_magpie_once", side_effect=fake_once):
+            bridge._magpie_try_fallback("早啊。", "commandcode/ds", "group/ds")
+        self.assertEqual(len(seen), 1)
+        return seen[0]
+
+    def test_fallback_effort_set_is_sent(self):
+        self.assertEqual(self._fallback_payload("low").get("reasoning_effort"), "low")
+
+    def test_fallback_effort_unset_adds_no_field(self):
+        self.assertNotIn("reasoning_effort", self._fallback_payload(""))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
