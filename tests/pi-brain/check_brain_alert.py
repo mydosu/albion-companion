@@ -15,11 +15,13 @@
   9) 门铃被拒（401）：这一段第一次记一行日志、之后不再记；满 10 分钟喊一条，3 小时内不重复、满 3 小时再喊
  10) 门铃通过一次就清零、重新从 0 算 10 分钟；告警过的补一条恢复，没告警过的通过什么都不发
  11) 门铃和会话告警互不干扰（各自一份计数）；门铃没 webhook 时记 skipped、不算发过
+ 12) post_webhook 默认署名仍是「阿尔比恩的脑」（号池探活那份自己覆盖）
 
 跑：python3 tests/pi-brain/check_brain_alert.py
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -380,6 +382,37 @@ def check_wake_no_webhook(tmp):
     print("14) 门铃没 webhook 只记 skipped、不算发过 OK")
 
 
+def check_webhook_username(tmp):
+    """默认 post_webhook 的 body.username 是「阿尔比恩的脑」；不真发，抓 body 看。"""
+    sent = []
+
+    class Response:
+        status = 204
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    class Opener:
+        def open(self, request, timeout=None):
+            sent.append(json.loads(request.data.decode("utf-8")))
+            return Response()
+
+    orig = brain_alert.proxy_opener
+    brain_alert.proxy_opener = lambda *a, **k: Opener()
+    try:
+        status = brain_alert.post_webhook("https://discord.test/api/webhooks/1/x", "测试正文")
+    finally:
+        brain_alert.proxy_opener = orig
+    assert status == 204, status
+    assert len(sent) == 1 and sent[0]["username"] == "阿尔比恩的脑", sent
+    assert sent[0]["username"] == brain_alert.DISCORD_USERNAME, sent
+    assert sent[0]["content"] == "测试正文", sent
+    print("15) post_webhook 默认署名仍是「阿尔比恩的脑」OK")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="brain-alert-") as tmp:
         check_two_failures(tmp)
@@ -396,6 +429,7 @@ def main():
         check_wake_recovery(tmp)
         check_wake_independent(tmp)
         check_wake_no_webhook(tmp)
+        check_webhook_username(tmp)
     print("BRAIN ALERT SELFTEST OK")
 
 

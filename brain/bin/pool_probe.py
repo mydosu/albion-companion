@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
+import functools
 import json
 import os
 import re
@@ -45,6 +46,7 @@ MIN_VALID_BUILD_TOKENS = 1                               # grok_build 有效（�
 ADMIN_REFRESH_COOKIE = "grok2api_admin_refresh"          # 与 grok2api adminsession.RefreshCookieName 一致
 PROBE_TIMEOUT = 10
 USER_AGENT = "albion-pool-probe/1.0"
+DISCORD_USERNAME = "grok号池运维"                        # 告警署名；脑自己的告警仍是「阿尔比恩的脑」
 
 _ISO_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$"
@@ -533,7 +535,7 @@ def run_once(
     """探一次、该发就发、落一次 state。返回这次写下的 state（测试直接看它）。"""
     root = Path(root) if root is not None else BRAIN_DIR
     path = state_path(root)
-    post = post or brain_alert.post_webhook
+    post = post or functools.partial(brain_alert.post_webhook, username=DISCORD_USERNAME)
     stamp = _clock(now)
     base, key = pool_target(root)
     ok, reason, checks = probe_all(

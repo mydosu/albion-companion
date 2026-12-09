@@ -76,11 +76,12 @@ def proxy_opener(proxy=None):
     return urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
 
 
-def post_webhook(url, message):
+def post_webhook(url, message, username=DISCORD_USERNAME):
     # 不能靠 urllib 默认代理解析：WSL 直连 DNS 超时，宿主进程环境里又没有 HTTPS_PROXY/HTTP_PROXY，
     # 默认解析等于直连，生产上必然是 status=0。这里显式走 ALBION_CHAT_PROXY（默认 127.0.0.1:7897）。
     # 异常文本可能带 URL/token，所以只记异常类型和 HTTP 状态码，不记 exc 内容。
-    body = json.dumps({"content": message, "username": DISCORD_USERNAME,
+    # username 可覆盖：号池探活用自己的署名（pool_probe.DISCORD_USERNAME），脑自己的告警用默认值。
+    body = json.dumps({"content": message, "username": username,
                        "allowed_mentions": {"parse": []}}).encode("utf-8")
     request = urllib.request.Request(url, data=body, method="POST",
                                      headers={"Content-Type": "application/json",

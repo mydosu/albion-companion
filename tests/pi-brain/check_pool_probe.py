@@ -17,6 +17,8 @@
  10) 出口不通 → 断（告警写明「出口」），恢复后发恢复消息
  11) 账号令牌全过期（含 RFC3339Nano 9 位小数）→ 断（告警写明「账号令牌」），恢复后发恢复消息
  12) 全部正常 → ok，state.checks 记下三项明细且 .env 兜底凭据可用；双项异常同时写出
+ 13) 检查结束必调 logout（成功/异常路径均触发），logout 失败只记一次日志且不改变 ok 结论
+ 14) 不传 post 时默认发送的署名是「grok号池运维」
 
 跑：python3 tests/pi-brain/check_pool_probe.py
 """
@@ -545,6 +547,37 @@ def check_admin_logout(tmp, stub):
     print("13) 检查结束必调 logout（成功/异常路径均触发），logout 失败只记一次日志且不改变 ok 结论 OK")
 
 
+# ── 14) 不传 post 时默认署名「grok号池运维」──────────────────────────────────
+def check_default_username(tmp, stub):
+    """默认 post 走 brain_alert.post_webhook，但署名换成 grok号池运维；脑自己那份不受影响。"""
+    stub.reset_healthy()
+    stub.mode = "401"
+    root, admin_cfg, admin_env = setup(tmp, stub.base)
+    clock, post = Clock(), Post()
+    kw = dict(now=clock, post=post, root=root, admin_config=admin_cfg, admin_env=admin_env)
+    pool_probe.main(**kw)                        # 第一次断：记 since，不发
+    assert post.calls == [], post.calls
+
+    sent = []
+
+    def fake_post(url, message, username=None):
+        sent.append({"url": url, "message": message, "username": username})
+        return 204
+
+    orig = brain_alert.post_webhook
+    brain_alert.post_webhook = fake_post
+    try:
+        clock.now += pool_probe.ALERT_AFTER_S
+        pool_probe.run_once(now=clock, root=root, admin_config=admin_cfg, admin_env=admin_env)
+    finally:
+        brain_alert.post_webhook = orig
+    assert len(sent) == 1, sent
+    assert sent[0]["username"] == "grok号池运维", sent[0]
+    assert sent[0]["username"] == pool_probe.DISCORD_USERNAME, sent[0]
+    assert "grok 号池（:8000）异常 10 分钟" in sent[0]["message"], sent[0]
+    print("14) 不传 post 时默认署名「grok号池运维」OK")
+
+
 def main():
     tests = [
         check_down_flow,
@@ -556,6 +589,7 @@ def main():
         check_tokens_expired_and_recover,
         check_all_ok_and_combined_failure,
         check_admin_logout,
+        check_default_username,
     ]
     passed = 0
     failed = 0
