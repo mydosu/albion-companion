@@ -60,7 +60,7 @@ def main():
                                                'GET /api/v1/system/status', 'GET /api/v1/fs/ls', 'POST /mcp tools/list'))]}
     if args.accept:
         try:
-            run = subprocess.run(['wsl.exe', '-d', 'Ubuntu', '--exec', 'bash', '/root/albion-pi/accept.sh'],
+            run = subprocess.run(['wsl.exe', '-d', 'Ubuntu', '-u', 'root', '--exec', 'bash', '/root/albion-pi/accept.sh'],
                                  capture_output=True, timeout=1200)
             text = run.stdout.decode('utf-8', errors='replace')
             report['accept'] = {'exit': run.returncode,

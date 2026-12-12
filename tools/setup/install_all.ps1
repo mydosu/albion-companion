@@ -12,7 +12,7 @@
       stt        调 tools/setup/setup_stt_runtime.ps1 建耳朵的 uv 环境（ear\.venv，Python 3.10）。
       tts        调 tools/setup/setup_tts_env.ps1 建 tts/irodori/.venv。
       brain      在 WSL 里跑 brain/install.sh 和 deploy.sh。
-                 install.sh 需要 root；默认 WSL 用户不是 root 时加 -WslUser root。
+                 install.sh 需要 root；默认就以 root 进发行版（-WslUser 可改，WSL 默认用户不一定是 root）。
       templates  把 config/local.env.example 复制成 config/local.env（已存在不覆盖）；
                  脑的 agent/.env.example、SOUL.example.md 由 deploy.sh 在目标缺失时放。
 
@@ -35,8 +35,8 @@
     WSL 发行版名，默认 Ubuntu。
 
 .PARAMETER WslUser
-    WSL 里以哪个用户跑 install.sh/deploy.sh，例如 root。默认用 WSL 默认用户。
-    install.sh 要写 /usr/local，普通用户会失败，所以默认用户不是 root 时请加 -WslUser root。
+    WSL 里以哪个用户跑 install.sh/deploy.sh，默认 root（脑在 /root/albion-pi）。
+    install.sh 要写 /usr/local，普通用户会失败；要让 WSL 用默认用户跑，传 -WslUser ''。
 
 .PARAMETER BrainHome
     WSL 里的脑目录，默认 /root/albion-pi；作为第一个参数传给 deploy.sh。
@@ -59,7 +59,7 @@ param(
     [string[]]$Only = @(),
     [string[]]$Skip = @(),
     [string]$Distro = 'Ubuntu',
-    [string]$WslUser = '',
+    [string]$WslUser = 'root',
     [string]$BrainHome = '/root/albion-pi'
 )
 

@@ -61,7 +61,7 @@ FORBIDDEN = ("【平台消息】", "写给自己看的", "可畏也在群里", "
 
 
 def _run_wsl(cmd):
-    return subprocess.run(["wsl", "-e", "bash", "-lc", cmd], capture_output=True, timeout=120)
+    return subprocess.run(["wsl", "-u", "root", "-e", "bash", "-lc", cmd], capture_output=True, timeout=120)
 
 
 def _write_helper():

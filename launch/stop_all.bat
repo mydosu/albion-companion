@@ -15,7 +15,7 @@ for %%P in (9889 9880 9881 9885 9882 8650 8790 9335) do (
 )
 
 echo ---- 停掉沙箱里的脑（WSL：/root/albion-pi/stop.sh，停 :8650 与 :8798）----
-wsl -d Ubuntu -- bash /root/albion-pi/stop.sh && echo   已关笼子里的脑 || echo   脑本来就没在跑
+wsl -d Ubuntu -u root -- bash /root/albion-pi/stop.sh && echo   已关笼子里的脑 || echo   脑本来就没在跑
 echo.
 
 taskkill /IM airi.exe /F /T >nul 2>nul && echo   已关 airi.exe ^(打包版壳^)

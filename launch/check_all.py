@@ -98,7 +98,7 @@ def api_key():
     # 凭据在 WSL 的 /root/albion-pi/agent/.env（Windows 侧 Hermes 时代的 .env 已不存在，不再读）
     try:
         out = subprocess.run(
-            ['wsl', '-d', 'Ubuntu', '-e', 'bash', '-lc',
+            ['wsl', '-d', 'Ubuntu', '-u', 'root', '-e', 'bash', '-lc',
              "grep -m1 '^API_SERVER_KEY=' /root/albion-pi/agent/.env | cut -d= -f2-"],
             capture_output=True, text=True, timeout=15,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

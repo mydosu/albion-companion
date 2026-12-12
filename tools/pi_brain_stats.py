@@ -32,7 +32,7 @@ def read_lines(name, args):
         path = pathlib.Path(args.local) / name
         return path.read_bytes().decode('utf-8', 'replace').splitlines() if path.exists() else []
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    r = subprocess.run(['wsl', '-d', args.distro, '--', 'cat', f'{PROD_LOGS}/{name}'],
+    r = subprocess.run(['wsl', '-d', args.distro, '-u', 'root', '--', 'cat', f'{PROD_LOGS}/{name}'],
                        capture_output=True, timeout=120, creationflags=flags)
     if r.returncode != 0:
         print(f'ERROR: 读取 {name} 失败（退出码 {r.returncode}）', file=sys.stderr)

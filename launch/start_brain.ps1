@@ -14,7 +14,7 @@ function Test-PiBrainFromWin {
 
 for ($i = 1; $i -le 3; $i++) {
     # WSL 里的 Hermes 已于 2026-10-07 删除；她的脑现在只靠 /root/albion-pi 活着。
-    wsl -d Ubuntu -- bash -lc "bash /root/albion-pi/start.sh" | Out-Null
+    wsl -d Ubuntu -u root -- bash -lc "bash /root/albion-pi/start.sh" | Out-Null
     if (Test-PiBrainFromWin) { Write-Output "brain-up (pi)"; exit 0 }
     wsl --shutdown
     Start-Sleep -Seconds 4

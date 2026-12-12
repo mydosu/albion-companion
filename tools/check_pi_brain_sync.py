@@ -42,7 +42,7 @@ def prod_state(distro, prod, rels):
     lines.append('done')
     lines.append('find bin agent/extensions -type f -not -path "*/__pycache__/*" -not -path "*/node_modules/*" -not -name "*.bak*" 2>/dev/null | while read -r f; do printf "LIST\\t%s\\n" "$f"; done')
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    r = subprocess.run(['wsl', '-d', distro, '--', 'bash', '-s'], input='\n'.join(lines).encode('utf-8'),
+    r = subprocess.run(['wsl', '-d', distro, '-u', 'root', '--', 'bash', '-s'], input='\n'.join(lines).encode('utf-8'),
                        capture_output=True, timeout=120, creationflags=flags)
     if r.returncode != 0:
         print(f'ERROR: WSL 读取失败（退出码 {r.returncode}）：{r.stderr.decode("utf-8", "replace").strip()[:200]}')
