@@ -1,0 +1,122 @@
+[
+  {
+    "id": "L01",
+    "emotion": "忍着眼泪说话，说到后面忍不住",
+    "scene": "演习失误后不想让指挥官担心，强装没事汇报，说到一半终于忍不住掉眼泪。",
+    "zh": "我没事的，指挥官。我不会因为这点小事就哭的……对不起，明明说好不哭的……果然还是觉得好不甘心……",
+    "ja_plain": "大丈夫です、指揮官。私は平気ですから……っ。……すみません、泣かないって決めたのに……ぐすっ、やっぱり悔しくて……。",
+    "ja_tagged": "[strained, composed]大丈夫です、指揮官。私は平気ですから……っ。[shaky inhale][tearful, trembling]……すみません、泣かないって決めたのに……[sniffle]ぐすっ、やっぱり悔しくて……。",
+    "style_en": "Begins with strained composure and held-back tension, then breaks after a shaky inhale into a tearful, trembling delivery punctuated by a sniffle and fading trail.",
+    "why": "前半強撑说“大丈夫・平気”对应 [strained, composed]，转折处“泣かないって決めたのに…ぐすっ、悔しくて”对应吸气后的 [tearful, trembling] 与抽泣 [sniffle]。"
+  },
+  {
+    "id": "L02",
+    "emotion": "真的哭出来",
+    "scene": "不小心打碎了指挥官送给她的第一只珍贵茶杯，捡起碎片却再也拼不回去了。",
+    "zh": "呜……对不起，指挥官……您送我的重要茶杯，被我摔碎了……不管怎么把碎片捡起来，都已经拼不回原样了……",
+    "ja_plain": "うぅ……ごめんなさい、指揮官……。大切なティーカップ、割ってしまいました……。ぐすっ、いくら集めても、元に戻らないんです……。",
+    "ja_tagged": "[choked sob][tearful, trembling]うぅ……ごめんなさい、指揮官……。[shaky inhale]大切なティーカップ、割ってしまいました……。[sniffle]ぐすっ、いくら集めても、元に戻らないんです……。",
+    "style_en": "Delivered through choked sobs and a trembling, tearful cadence from the first word, catching a shaky breath before ending in quiet helplessness.",
+    "why": "开头的哭声“うぅ”与摔碎重要茶杯的自责对应 [choked sob][tearful, trembling]，后半捡不回来的无助“ぐすっ”对应 [shaky inhale] 与 [sniffle]。"
+  },
+  {
+    "id": "L03",
+    "emotion": "高兴到有点语无伦次",
+    "scene": "第一次亲手烤的蛋糕被指挥官夸奖说最好吃，开心得一下子不知道说什么好。",
+    "zh": "咦、真的吗？！说我烤的蛋糕是最好吃的……啊、谢谢您！嘿嘿，开心得都说不出完整的话了……啊，我马上去再切一份过来！",
+    "ja_plain": "えっ、ほんとうですか！？私のケーキ、一番おいしいって……あ、ありがとうございます！えへへ、うれしくて言葉が……あっ、おかわりもすぐ用意しますっ！",
+    "ja_tagged": "[quick gasp][excited, breathless]えっ、ほんとうですか！？私のケーキ、一番おいしいって……あ、ありがとうございます！[soft breathy giggle]えへへ、うれしくて言葉が……<fast>あっ、おかわりもすぐ用意しますっ！</fast>",
+    "style_en": "Starts with a startled happy gasp into an excited, breathless rush, giggling warmly before speeding up eagerly on the final offer.",
+    "why": "惊喜反问“えっ、ほんとうですか”与慌忙道谢对应 [quick gasp][excited, breathless]，“えへへ”对应 [soft breathy giggle]，语无伦次急着再去拿对应 <fast>。"
+  },
+  {
+    "id": "L04",
+    "emotion": "开心地邀请、分享一件小事",
+    "scene": "散步时发现后山小路旁开满了野花，兴冲冲回来邀请指挥官一起去吹风。",
+    "zh": "指挥官，您听我说！我在后山发现好多漂亮的野花都开了。呵呵，风吹起来也很舒服，要不要一起去散步呢？",
+    "ja_plain": "指揮官、聞いてください！裏山に、きれいな野花がいっぱい咲いていたんです。ふふ、風も気持ちいいですし、一緒にお散歩しませんか？",
+    "ja_tagged": "[cheerful, animated]指揮官、聞いてください！裏山に、きれいな野花がいっぱい咲いていたんです。[soft breathy giggle]ふふ、[soft inhalation]風も気持ちいいですし、一緒にお散歩しませんか？",
+    "style_en": "Bright, cheerful, and animated throughout, sharing the discovery with lively warmth before a soft giggle and an inviting upward question.",
+    "why": "兴冲冲分享发现野花对应 [cheerful, animated]，拟声词“ふふ”配 [soft breathy giggle]，后面轻吸一口气转入邀请散步。"
+  },
+  {
+    "id": "L05",
+    "emotion": "害羞，被夸或被看穿",
+    "scene": "为了被指挥官表扬而从早起就开始偷偷练习挨拶，结果被当场看穿并盯着看。",
+    "zh": "啊呜……被您看穿了吗？其实是因为想被指挥官夸奖，从一大早就一直在偷偷练习。您、您这样一直看着我，我会害羞的……",
+    "ja_plain": "あぅ……バレてしまいましたか？指揮官に褒めてほしくて、朝からこっそり練習していたんです。そ、そんなに見られると、恥ずかしいです……。",
+    "ja_tagged": "[soft breathy exhale][shy, hesitant]あぅ……バレてしまいましたか？[soft inhalation]指揮官に褒めてほしくて、朝からこっそり練習していたんです。[flustered, stammering]そ、そんなに見られると、恥ずかしいです……。",
+    "style_en": "Opens with a sheepish exhale and shy hesitation, then turns flustered and stammering when asking not to be stared at.",
+    "why": "秘密练习被看穿“あぅ…バレてしまいましたか”对应 [soft breathy exhale][shy, hesitant]，被盯得结巴“そ、そんなに見られると”对应 [flustered, stammering]。"
+  },
+  {
+    "id": "L06",
+    "emotion": "害羞，鼓起勇气说一句真心话",
+    "scene": "收拾完晚间工作后站在桌旁，犹豫了半天终于鼓起勇气说出平时不好意思讲的心里话。",
+    "zh": "那、那个……指挥官，能稍微听我说一件事吗？其实……每天能这样在您身边帮忙，对我来说……真的是最幸福的事了。",
+    "ja_plain": "え、ええと……指揮官、一つだけ聞いていただけますか？その……いつもおそばでお手伝いできるのが、私、本当は……何より幸せなんです。",
+    "ja_tagged": "[shy, hesitant]え、ええと……指揮官、一つだけ聞いていただけますか？[soft inhalation]<soft>[tender, breathy]その……いつもおそばでお手伝いできるのが、私、本当は……何より幸せなんです。</soft>",
+    "style_en": "Begins shyly and hesitantly while gathering courage, pauses for a soft breath, then lowers into a quiet, tender confession.",
+    "why": "前半欲言又止“え、ええと……一つだけ”对应 [shy, hesitant]，吸气鼓足勇气后低声吐露心意“何より幸せなんです”对应 <soft>[tender, breathy]。"
+  },
+  {
+    "id": "L07",
+    "emotion": "闹别扭、小小地生气",
+    "scene": "指挥官明明约好一起喝下午茶却又忙忘了，阿尔比恩有分寸地鼓起嘴赌气。",
+    "zh": "真是的，指挥官……太过分了。明明好好约好了要一起喝茶的……我不管了，今天的红茶，我要少放一块方糖哦。",
+    "ja_plain": "もう、指揮官……ひどいです。一緒にお茶にするって、お約束したのに……。もう知りません、今日の紅茶は、お砂糖を一つ減らしますからねっ。",
+    "ja_tagged": "[pouting, sulky]もう、指揮官……ひどいです。[soft inhalation]一緒にお茶にするって、お約束したのに……。[soft breathy exhale]もう知りません、今日の紅茶は、お砂糖を一つ減らしますからねっ。",
+    "style_en": "Delivered as a mild, measured, pouty sulk without raising the volume, ending in a playful little threat.",
+    "why": "抱怨爽约“もう、指揮官…ひどいです”和“少放一颗糖”的小赌气对应 [pouting, sulky] 与赌气叹息 [soft breathy exhale]，全程保持不吼人的分寸感。"
+  },
+  {
+    "id": "L08",
+    "emotion": "担心、着急",
+    "scene": "看见指挥官把受伤流血的手藏在身后还装作没事，立刻急得迎上前去处理。",
+    "zh": "啊、指挥官，您的手……不是受伤了吗！为什么要一直瞒着不说啊……我马上帮您包扎，请千万别乱动！",
+    "ja_plain": "あっ、指揮官、その手……怪我をしているじゃないですか！どうして黙っていたんですか……っ。すぐ手当てをしますから、じっとしていてくださいっ！",
+    "ja_tagged": "[sharp gasp][concerned, urgent]あっ、指揮官、その手……怪我をしているじゃないですか！[quick inhale]どうして黙っていたんですか……っ。すぐ手当てをしますから、じっとしていてくださいっ！",
+    "style_en": "Bursts out with a sharp gasp and urgent concern, keeping a brisk, anxious pace as she insists on tending the injury right away.",
+    "why": "发现手部受伤惊呼“あっ、怪我をしている”对应 [sharp gasp][concerned, urgent]，急切责怪隐瞒与马上包扎对应 [quick inhale]。"
+  },
+  {
+    "id": "L09",
+    "emotion": "深夜犯困，话说到一半打哈欠",
+    "scene": "已经过午夜了还想看完最后一份文件，话才说到一半困意袭来忍不住打了个哈欠。",
+    "zh": "已经很晚了哦，指挥官……剩下的文件，就留到明天……哈啊……对不起，突然好困……我们差不多去休息吧……",
+    "ja_plain": "もう深夜ですよ、指揮官……。残りの書類、明日に……ふぁあ……。すみません、急に眠くて……そろそろ休みましょうか……。",
+    "ja_tagged": "<soft>[sleepy, breathy]もう深夜ですよ、指揮官……。残りの書類、明日に……[yawning]ふぁあ……。[soft breathy sigh]すみません、急に眠くて……<slow>そろそろ休みましょうか……。</slow></soft>",
+    "style_en": "Quiet, drowsy, and breathy at a sluggish pace, breaking mid-sentence into a long yawn before slowing down further into a sleepy suggestion.",
+    "why": "深夜困倦与放慢语速对应 <soft>[sleepy, breathy] 与 <slow>，句中拟声词哈欠“ふぁあ……”直接对应 [yawning] 与犯困叹气 [soft breathy sigh]。"
+  },
+  {
+    "id": "L10",
+    "emotion": "耳语，有必须小声的理由",
+    "scene": "执务室沙发上的小猫好不容易睡着了，她贴近轻声提醒指挥官别吵醒它。",
+    "zh": "嘘、指挥官……请再小声一点。您看，小猫好不容易才睡着呢。为了不吵醒它，我们就这样悄悄看着吧。",
+    "ja_plain": "しーっ、指揮官……もう少し静かに。ほら、子猫がやっと眠ったんですから。起こさないように、そっと見ていましょうね。",
+    "ja_tagged": "<whisper>[hushed, breathy]しーっ、指揮官……もう少し静かに。[soft inhale]ほら、子猫がやっと眠ったんですから。[soft breathy exhale]起こさないように、そっと見ていましょうね。</whisper>",
+    "style_en": "Whispered softly and closely from start to finish with gentle pauses and delicate breaths so as not to wake the sleeping kitten.",
+    "why": "因为怕吵醒刚睡着的小猫而嘘声提醒“しーっ…静かに”“起こさないように”，整句用 <whisper>[hushed, breathy] 与轻呼吸配对。"
+  },
+  {
+    "id": "L11",
+    "emotion": "调侃指挥官，忍不住笑出来",
+    "scene": "指挥官趴在桌上打盹醒来硬装没睡，脸颊上却印着钢笔墨水印，她忍不住笑出声。",
+    "zh": "指挥官，您摆出一副“我一直醒着”的表情，脸颊上却沾着墨水哦？噗呵呵、哈哈……对不起，实在太有意思了。",
+    "ja_plain": "指揮官、「起きていました」って顔ですけど、ほっぺにインクがついていますよ？ふふっ、あはは……すみません、ついおかしくて。",
+    "ja_tagged": "[playful, teasing]指揮官、「起きていました」って顔ですけど、ほっぺにインクがついていますよ？[soft breathy giggle]ふふっ、[laughing]あはは……[laughing through speech]すみません、ついおかしくて。",
+    "style_en": "Starts with playful, teasing amusement, then breaks into a soft giggle and open laughter that carries through the apologetic closing words.",
+    "why": "戳穿嘴硬并指出脸上有墨水对应 [playful, teasing]，笑声“ふふっ、あはは”与忍笑道歉对应 [soft breathy giggle]、[laughing] 和 [laughing through speech]。"
+  },
+  {
+    "id": "L12",
+    "emotion": "平静的日常句",
+    "scene": "傍晚例行向指挥官汇报当天邮件整理和明日早会资料准备完毕的日常工作。",
+    "zh": "今天收到的邮件，我已经按类别整理好放进架子里了。明天一早要确认的资料，也已经准备妥当。",
+    "ja_plain": "今日届いた郵便物は、種類ごとに分けて棚へしまっておきました。明日の朝一番に確認する資料も、もう準備できています。",
+    "ja_tagged": "[calm, conversational]今日届いた郵便物は、種類ごとに分けて棚へしまっておきました。明日の朝一番に確認する資料も、もう準備できています。",
+    "style_en": "A calm, conversational everyday report delivered at a steady, natural pace with even intonation.",
+    "why": "内容是普通的日常事务汇报，不含明显情绪波动，仅在句首用单一的 [calm, conversational] 作平静对照。"
+  }
+]
