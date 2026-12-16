@@ -34,7 +34,7 @@ $bridgeOk = Test-Bridge
 $hostOk = Test-AgyHost
 if ($brainOk -and $bridgeOk -and $hostOk) { exit 0 }
 
-# 只走幂等的 start.sh；绝不做 wsl --shutdown，也不调 launch/start_brain.ps1（那条路会重启 WSL）。
+# 只走幂等的 start.sh；这里不碰 WSL 本身（WSL 由计划任务 WSLKeepAlive 常年挂着，别做 wsl --shutdown），也不调 launch/start_brain.ps1。
 # start.sh 会顺带把平台桥拉起来（没配 token 时桥自己写一行日志说明）。
 $out = @(wsl -d Ubuntu -u root -- bash /root/albion-pi/start.sh 2>&1)
 $brainOk = Test-Brain

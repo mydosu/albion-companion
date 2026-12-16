@@ -8,6 +8,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -216,6 +217,27 @@ class Launchers(unittest.TestCase):
             self.assertNotIn(b"netstat", raw, name)
         for name in ["一键启动.bat", "一键启动-dev.bat", "一键关闭.bat", "一键安装.bat"]:
             self.assertNotIn(b"capture_agent.py", (ROOT / name).read_bytes(), name)
+
+    def test_launchers_never_kill_wsl(self):
+        """WSL 里还住着号池等别的项目：launch/ 下的脚本只许提示人工处理，不许自己关 WSL。"""
+        kill = re.compile(r"\bwsl(?:\.exe)?\b[^\n]*\s(?:--shutdown|--terminate|-t)\b", re.I)
+        offenders = []
+        for path in sorted((ROOT / "launch").iterdir()):
+            suffix = path.suffix.lower()
+            if suffix not in (".ps1", ".bat"):
+                continue
+            text = path.read_bytes().decode("gbk" if suffix == ".bat" else "utf-8-sig")
+            if suffix == ".ps1":
+                text = re.sub(r"<#.*?#>", "", text, flags=re.S)      # 块注释
+            for line in text.splitlines():
+                head = line.strip()
+                if head.startswith("#") or head.lower().startswith(("rem ", "rem\t", "::", "@rem")):
+                    continue
+                # 去掉引号里的字面量：Write-Output 的提示文案含这几个字，但不算执行命令
+                code = re.sub(r"'[^']*'|\"[^\"]*\"", "", line)
+                if kill.search(code):
+                    offenders.append(path.name + ": " + head)
+        self.assertEqual([], offenders)
 
     def test_old_forwarders_are_gone(self):
         for name in ["_silent_run.ps1", "_启动脑Pi.ps1", "_收控制台.ps1", "_静默启动.vbs",

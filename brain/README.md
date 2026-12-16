@@ -197,6 +197,8 @@ bash /root/albion-pi/accept.sh     # 验一遍：直跑 pi 是不是她、两个
 ```
 
 Windows 侧：`D:\AI\Wife\launch\start_brain.ps1`（只有 `launch\start_all.bat` 的第 4 步调它；两个根入口都先到 start_all）。
+它只反复调幂等的 `start.sh`（最多 3 次，间隔 4 秒），**不会停 WSL**；三次都不通就输出 `brain-fail` 并提示人工处理
+（镜像网卡没挂上要人工重进 WSL，那会连带断开 WSL 里的号池等其他服务）。
 
 ### 号池探活（cron，2026-11-17）
 
@@ -272,7 +274,7 @@ Discord Gateway ─────┘        │  ▲
 `launch/brain_watch.ps1` 是最小的补丁：`airi.exe` 不在就直接退出（用户按「一键关闭.bat」关了全部后不该再偷偷拉起脑）；
 8650 的 health 正常（内容含 `"brain": "pi"`）也不写日志；只有不通时才跑幂等的 `start.sh`，再把一行
 「时间 + ok/fail + start.sh 输出最后一行」追加到 `D:\AI\Wife\logs\brain-watch.log`（`logs/` 不入 Git）。
-它不会 `wsl --shutdown`，也不调 `launch\start_brain.ps1`（那条路会重进 WSL）。
+它不会 `wsl --shutdown`，也不调 `launch\start_brain.ps1`（WSL 由计划任务 `WSLKeepAlive` 常年挂着，见下）。
 
 计划任务名 `AlbionBrainWatch`，每 2 分钟一次、只在用户登录时运行，经 `launch\hidden.vbs` 起隐藏窗口。注册用仓库里的脚本（幂等，先 `-DryRun` 看计划）：
 
@@ -285,6 +287,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\Wife\launch\install_au
 用 `New-TimeSpan -Days 3650`（约 10 年）即可。2026-10-24 本机就是这么注册的。
 
 改完重注册：`Unregister-ScheduledTask -TaskName AlbionBrainWatch -Confirm:$false` 再跑上面的块。
+
+### WSL 常开（和阿尔比恩无关）
+
+WSL 没被 Windows 侧占用时约一分钟就自己关机，以前全靠桌宠的状态挂件定时读 `\\wsl.localhost` 续命，桌宠一关把号池也带走。
+现在 `install_autostart.ps1` 一并注册计划任务 `WSLKeepAlive`：动作是常驻进程
+`conhost.exe --headless wsl.exe -d Ubuntu -u root --exec sleep infinity`（任务一直 Running，重复触发被 `-MultipleInstances IgnoreNew` 挡掉，
+不会越起越多），触发器/设置与 `AlbionBrainWatch` 相同，登录后 2 分钟内自动开 WSL，中途被关也会自己拉回来。
+要停 WSL 做维护，先 `Disable-ScheduledTask WSLKeepAlive` 再 `Stop-ScheduledTask WSLKeepAlive`。
 
 ## 为什么要本地转发（不是多此一举）
 

@@ -1,12 +1,15 @@
 ﻿<#
 .SYNOPSIS
-    注册/更新「阿尔比恩」在仓库外的两个入口（幂等，可重复跑）。
+    注册/更新「阿尔比恩」在仓库外的三个入口（幂等，可重复跑）。
 
 .DESCRIPTION
     1) 计划任务 AlbionBrainWatch：wscript launch\hidden.vbs -> launch\brain_watch.ps1，每 2 分钟补一次脑。
        （壳没在跑就不管；脑在 WSL 里，只走幂等的 start.sh，不做 wsl --shutdown。）
     2) 启动文件夹里的 AlbionStatus.vbs：改成调仓库自带的 widget\AlbionStatus.vbs，
        解释器由它自己按 ALBION_PYTHONW -> PATH 上的 pythonw/pyw/py -> Python313 依次找，不再写死 pythonw。
+    3) 计划任务 WSLKeepAlive：conhost.exe --headless wsl.exe -d Ubuntu -u root --exec sleep infinity 常驻，
+       只管让 WSL 开着（号池等别的项目共用），和阿尔比恩无关。登录后 2 分钟内拉起，中途被关也会自己拉回来。
+       要停 WSL 做维护，先 Disable-ScheduledTask WSLKeepAlive 再 Stop-ScheduledTask WSLKeepAlive。
 
     已经一致就跳过（[skip]）；不一致才改。先跑 -DryRun 看计划。
 
@@ -29,6 +32,13 @@ $BrainWatch = Join-Path $Root 'launch\brain_watch.ps1'
 $WidgetVbs  = Join-Path $Root 'widget\AlbionStatus.vbs'
 $TaskName   = 'AlbionBrainWatch'
 $TaskArgs   = '"' + $HiddenVbs + '" "powershell -NoProfile -ExecutionPolicy Bypass -File ' + $BrainWatch + '"'
+
+# WSL 常开任务：动作本身就是常驻进程，任务一直 Running，重复触发被 IgnoreNew 挡掉，不会越起越多。
+# 不能用 launch\hidden.vbs 那种起完就返回的入口，否则每次重复触发都会多起一份。
+$WslTaskName = 'WSLKeepAlive'
+$WslExecute  = 'conhost.exe'
+$WslArgs     = '--headless wsl.exe -d Ubuntu -u root --exec sleep infinity'
+$WslDesc     = '与阿尔比恩无关：只负责让 WSL（Ubuntu）一直开着，号池等别的项目共用。要停 WSL 做维护，先 Disable-ScheduledTask WSLKeepAlive 再 Stop-ScheduledTask WSLKeepAlive。'
 
 $StartupDir = [Environment]::GetFolderPath('Startup')
 $StartupVbs = Join-Path $StartupDir 'AlbionStatus.vbs'
@@ -56,7 +66,13 @@ foreach ($p in @($HiddenVbs, $BrainWatch, $WidgetVbs)) {
 
 if ($DryRun) { Write-Host '=== DryRun：只打印，不改系统 ===' -ForegroundColor Yellow }
 
-# ---- 1) 计划任务 ------------------------------------------------------------
+# 两个计划任务共用同一套触发器与设置：起始 +1 分钟、每 2 分钟重复、持续 3650 天，当前用户 Interactive / Limited。
+$Trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+    -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 3650)
+$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+
+# ---- 1) 计划任务：阿尔比恩脑看门狗 --------------------------------------------
 $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 $sameTask = $false
 if ($existing) {
@@ -75,17 +91,39 @@ if ($sameTask) {
     Write-Plan ('  Principal : ' + $env:USERNAME + ' / Interactive / Limited')
     if (-not $DryRun) {
         $action  = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $TaskArgs
-        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
-            -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 3650)
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)
-        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $Trigger -Settings $Settings `
             -User $env:USERNAME -Description '阿尔比恩脑看门狗：壳在跑而 WSL 脑不通时补一次 start.sh（每 2 分钟）' -Force | Out-Null
         Write-Done ('计划任务已写入：' + $TaskName)
     }
 }
 
-# ---- 2) 启动文件夹 ----------------------------------------------------------
+# ---- 2) 计划任务：WSL 常开（和阿尔比恩无关） ---------------------------------
+$existingWsl = Get-ScheduledTask -TaskName $WslTaskName -ErrorAction SilentlyContinue
+$sameWsl = $false
+if ($existingWsl) {
+    $act = $existingWsl.Actions | Select-Object -First 1
+    $sameWsl = ($act.Execute -eq $WslExecute) -and ($act.Arguments -eq $WslArgs)
+}
+
+if ($sameWsl) {
+    Write-Skip ('计划任务 ' + $WslTaskName + ' 已是最新')
+} else {
+    $verb = if ($existingWsl) { '更新' } else { '新建' }
+    Write-Plan ($verb + '计划任务 ' + $WslTaskName)
+    Write-Plan ('  Execute   : ' + $WslExecute)
+    Write-Plan ('  Arguments : ' + $WslArgs)
+    Write-Plan ('  Trigger   : 起始 ' + (Get-Date).AddMinutes(1).ToString('yyyy-MM-dd HH:mm:ss') + '，每 2 分钟重复，持续 3650 天')
+    Write-Plan ('  Principal : ' + $env:USERNAME + ' / Interactive / Limited')
+    Write-Plan '  MultipleInstances : IgnoreNew'
+    if (-not $DryRun) {
+        $action = New-ScheduledTaskAction -Execute $WslExecute -Argument $WslArgs
+        Register-ScheduledTask -TaskName $WslTaskName -Action $action -Trigger $Trigger -Settings $Settings `
+            -User $env:USERNAME -Description $WslDesc -Force | Out-Null
+        Write-Done ('计划任务已写入：' + $WslTaskName)
+    }
+}
+
+# ---- 3) 启动文件夹 ----------------------------------------------------------
 $currentBody = if (Test-Path -LiteralPath $StartupVbs) { (Get-Content -LiteralPath $StartupVbs -Raw) } else { $null }
 $sameStartup = $currentBody -and ($currentBody.Replace("`r`n", "`n").Trim() -eq $StartupBody.Replace("`r`n", "`n").Trim())
 
@@ -107,6 +145,7 @@ if ($DryRun) {
 } else {
     Write-Host ''
     Write-Host '核对：'
-    Write-Host ('  Get-ScheduledTask -TaskName ' + $TaskName + ' | ForEach-Object { $_.Actions }')
+    Write-Host ('  Get-ScheduledTask -TaskName ' + $TaskName + ',' + $WslTaskName + ' | ForEach-Object { $_.Actions }')
+    Write-Host ('  (Get-ScheduledTask -TaskName ' + $WslTaskName + ').State    # 应为 Running')
     Write-Host ('  Get-Content "' + $StartupVbs + '"')
 }
