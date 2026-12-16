@@ -187,3 +187,163 @@ describe('chatSessionsRepo.clear', () => {
     expect(await chatSessionsRepo.getOutbox('user-1')).toEqual([])
   })
 })
+
+describe('storage mount routing for chat sessions vs persistent local state', () => {
+  function createFakeIndexedDbFactory() {
+    const stores = new Map<string, Map<string, unknown>>()
+    const getStoreMap = (dbName: string) => {
+      let map = stores.get(dbName)
+      if (!map) {
+        map = new Map<string, unknown>()
+        stores.set(dbName, map)
+      }
+      return map
+    }
+
+    const factory = {
+      open(dbName: string) {
+        const storeMap = getStoreMap(dbName)
+        const request: Record<string, any> = {
+          result: {
+            createObjectStore: () => {},
+            transaction: () => {
+              const tx: Record<string, any> = {
+                objectStore: () => ({
+                  transaction: tx,
+                  get: (key: string) => {
+                    const req: Record<string, any> = { result: storeMap.get(key) }
+                    queueMicrotask(() => req.onsuccess?.())
+                    return req
+                  },
+                  put: (value: unknown, key: string) => {
+                    storeMap.set(key, value)
+                  },
+                  delete: (key: string) => {
+                    storeMap.delete(key)
+                  },
+                  clear: () => {
+                    storeMap.clear()
+                  },
+                  getAllKeys: () => {
+                    const req: Record<string, any> = { result: [...storeMap.keys()] }
+                    queueMicrotask(() => req.onsuccess?.())
+                    return req
+                  },
+                }),
+              }
+              queueMicrotask(() => tx.oncomplete?.())
+              return tx
+            },
+          },
+        }
+        queueMicrotask(() => {
+          request.onupgradeneeded?.()
+          request.onsuccess?.()
+        })
+        return request
+      },
+    }
+
+    return { factory, stores }
+  }
+
+  it('routes local:chat/sessions/* to memory while keeping local:chat/index/* and local:characters in IndexedDB', async () => {
+    const originalIndexedDb = globalThis.indexedDB
+    const { factory, stores } = createFakeIndexedDbFactory()
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: factory,
+    })
+
+    try {
+      vi.resetModules()
+      vi.doUnmock('../storage')
+
+      const { storage: realStorage } = await import('../storage')
+      const { chatSessionsRepo: realRepo } = await import('./chat-sessions.repo')
+      const { createCharactersModel } = await import('../../models/characters')
+
+      expect(realStorage.getMount('local:chat/sessions/sess-1')).toMatchObject({
+        base: 'local:chat:sessions:',
+        driver: expect.objectContaining({ name: 'memory' }),
+      })
+      expect(realStorage.getMount('local:chat/index/user-1')).toMatchObject({
+        base: 'local:',
+        driver: expect.objectContaining({ name: 'idb-keyval' }),
+      })
+      expect(realStorage.getMount('local:characters')).toMatchObject({
+        base: 'local:',
+        driver: expect.objectContaining({ name: 'idb-keyval' }),
+      })
+
+      const meta = {
+        sessionId: 'sess-1',
+        userId: 'user-1',
+        characterId: 'char-a',
+        createdAt: 1,
+        updatedAt: 1,
+      }
+      await realRepo.saveSession('sess-1', {
+        meta,
+        messages: [{ role: 'user', content: 'body should stay in memory only', id: 'm1', createdAt: 1 }],
+      })
+      await realRepo.saveIndex({
+        userId: 'user-1',
+        characters: {
+          'char-a': {
+            activeSessionId: 'sess-1',
+            sessions: { 'sess-1': meta },
+          },
+        },
+      })
+
+      const charactersModel = createCharactersModel({ storage: realStorage })
+      await charactersModel.saveAll([
+        {
+          id: 'character-1',
+          version: '1',
+          coverUrl: 'cover.png',
+          avatarUrl: undefined,
+          characterAvatarUrl: undefined,
+          coverBackgroundUrl: undefined,
+          creatorRole: undefined,
+          priceCredit: '0',
+          likesCount: 0,
+          bookmarksCount: 0,
+          interactionsCount: 0,
+          forksCount: 0,
+          creatorId: 'user-1',
+          ownerId: 'user-1',
+          characterId: 'albion',
+          createdAt: new Date('2026-05-08T00:00:00.000Z'),
+          updatedAt: new Date('2026-05-08T00:00:00.000Z'),
+          deletedAt: undefined,
+          capabilities: [],
+          avatarModels: [],
+          i18n: [],
+          prompts: [],
+          likes: [],
+          bookmarks: [],
+        },
+      ])
+
+      const idbMap = stores.get('keyval-store')
+      expect(idbMap).toBeDefined()
+      expect(idbMap?.has('airi-local:chat:sessions:sess-1')).toBe(false)
+      expect([...(idbMap?.keys() ?? [])].some(key => key.includes('sess-1'))).toBe(false)
+      expect(idbMap?.has('airi-local:chat:index:user-1')).toBe(true)
+      expect(idbMap?.has('airi-local:characters')).toBe(true)
+
+      await expect(realRepo.getSession('sess-1')).resolves.toMatchObject({
+        meta,
+        messages: [expect.objectContaining({ id: 'm1' })],
+      })
+    }
+    finally {
+      if (originalIndexedDb === undefined)
+        delete (globalThis as any).indexedDB
+      else
+        Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: originalIndexedDb })
+    }
+  })
+})

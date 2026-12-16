@@ -394,11 +394,12 @@ export const useChatSessionStore = defineStore('chat-session', () => {
       try {
         if (!loadedSessions.has(sessionId) || staleSessions.has(sessionId)) {
           const stored = await chatSessionsRepo.getSession(sessionId)
-          // Re-check existence after the IDB read. Deletion or an account
-          // change can remove this session while the read is pending.
+          // Re-check existence after the read. Deletion or an account change
+          // can remove this session while the read is pending. Known sessions
+          // with no persisted body (e.g. memory-only sessions after reload)
+          // continue on their in-memory messages / ensureSession fallback so
+          // refreshSession does not stall callers like context-bridge.
           if (!sessionMetas.value[sessionId])
-            return false
-          if (staleSessions.has(sessionId) && !stored)
             return false
           if (stored) {
             const currentMessages = sessionMessages.value[sessionId] ?? []

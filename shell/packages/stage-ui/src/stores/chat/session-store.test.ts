@@ -478,6 +478,91 @@ describe('chat-session-store · deletion and hydration failures', () => {
 
     expect(getSessionMock).toHaveBeenCalledTimes(2)
   })
+
+  it('keeps the persisted session id across reload when index exists without stored messages and continues appending', async () => {
+    const meta: ChatSessionMeta = {
+      sessionId: 'sess-persisted-id',
+      userId: 'local',
+      characterId: 'default',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const persistedIndex: ChatSessionsIndex = {
+      userId: 'local',
+      characters: {
+        default: {
+          activeSessionId: 'sess-persisted-id',
+          sessions: { 'sess-persisted-id': meta },
+        },
+      },
+    }
+    getIndexMock.mockResolvedValue(persistedIndex)
+    // Simulate reload: index is in IndexedDB, while memory-only session bodies are empty.
+    getSessionMock.mockResolvedValue(null)
+
+    const store = useChatSessionStore()
+    await store.initialize()
+
+    expect(store.activeSessionId).toBe('sess-persisted-id')
+    await expect(store.loadSession('sess-persisted-id')).resolves.toBe(true)
+    expect(store.getSessionMessages('sess-persisted-id')[0]?.role).toBe('system')
+
+    store.appendSessionMessage('sess-persisted-id', {
+      role: 'user',
+      content: 'hello after reload',
+      id: 'user-after-reload',
+      createdAt: 2,
+    })
+    await flushMicrotasks()
+
+    expect(saveSessionMock).toHaveBeenCalledWith(
+      'sess-persisted-id',
+      expect.objectContaining({
+        meta: expect.objectContaining({ sessionId: 'sess-persisted-id' }),
+        messages: expect.arrayContaining([
+          expect.objectContaining({ id: 'user-after-reload', content: 'hello after reload' }),
+        ]),
+      }),
+    )
+  })
+
+  it('allows refreshSession to continue with in-memory state when a known session has no persisted body, while deleted sessions still return false', async () => {
+    const meta: ChatSessionMeta = {
+      sessionId: 'sess-known',
+      userId: 'local',
+      characterId: 'default',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    getSessionMock.mockResolvedValue(null)
+
+    const store = useChatSessionStore()
+    store.applyRemoteSnapshot({
+      activeSessionId: 'sess-known',
+      sessionMessages: {
+        'sess-known': [
+          { id: 'sys-1', role: 'system', content: 'prompt' },
+          { id: 'user-1', role: 'user', content: 'in memory before refresh' },
+        ],
+      },
+      sessionMetas: { 'sess-known': meta },
+      index: {
+        userId: 'local',
+        characters: {
+          default: {
+            activeSessionId: 'sess-known',
+            sessions: { 'sess-known': meta },
+          },
+        },
+      },
+    })
+
+    await expect(store.refreshSession('sess-known')).resolves.toBe(true)
+    expect(store.getSessionMessages('sess-known').map(m => m.id)).toEqual(['sys-1', 'user-1'])
+
+    await store.deleteSession('sess-known')
+    await expect(store.refreshSession('sess-known')).resolves.toBe(false)
+  })
 })
 
 describe('chat-session-store · cloud placeholder hydration', () => {
