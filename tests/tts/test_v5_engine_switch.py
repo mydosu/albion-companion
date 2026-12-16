@@ -133,6 +133,23 @@ class EngineV5ConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             E5.config({"ALBION_V5_DURATION_SCALE": "0"})
 
+    def test_lora_and_embed_can_be_disabled_explicitly(self):
+        for word in ("none", "off", "NONE", "null"):
+            cfg = E5.config({"ALBION_V5_LORA": word})
+            self.assertEqual(cfg["lora"], "", word)
+        root = os.path.abspath(E5.config({})["root"])
+        self.assertEqual(os.path.normpath(E5.config({"ALBION_V5_LORA": "outputs/x"})["lora"]),
+                         os.path.normpath(os.path.join(root, "outputs", "x")))
+        with tempfile.TemporaryDirectory() as d:
+            emb = os.path.join(d, "emb.safetensors")
+            with open(emb, "wb") as f:
+                f.write(b"x")
+            cfg = dict(E5.config({"ALBION_IRODORI_V5": d, "ALBION_V5_LORA": "none"}),
+                       embed=emb)
+            got = E5.resolve_assets("albion", cfg, ["a.wav"], warn=lambda *_: None)
+        self.assertIsNone(got["lora"], "显式 none ⇒ 不挂 LoRA，且不当作缺文件告警")
+        self.assertEqual(got["embed"], emb)
+
 
 class EngineV5RequestTest(unittest.TestCase):
     def test_text_prefers_text_tagged(self):

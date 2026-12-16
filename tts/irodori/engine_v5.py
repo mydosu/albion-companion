@@ -58,6 +58,8 @@ ENV_NAMES = {
 _PATH_KEYS = ("checkpoint", "lora", "embed")
 _FLOAT_KEYS = ("cfg_text", "cfg_tag", "cfg_speaker", "cfg_style", "duration_scale")
 _INT_KEYS = ("num_steps",)
+# 显式关掉某个可选资产（lora / embed）的写法：解析成空串 = 不挂 / 不用
+_DISABLED = ("none", "off", "null", "disabled", "base")
 
 
 def _resolve_path(value, root):
@@ -85,7 +87,10 @@ def config(environ=None):
     out = {"root": root}
     for key in ("checkpoint", "lora", "embed"):
         raw = str(env.get(ENV_NAMES[key], "") or "").strip() or DEFAULTS[key]
-        out[key] = _resolve_path(raw, root)
+        if key in ("lora", "embed") and raw.lower() in _DISABLED:
+            out[key] = ""             # 显式不挂 LoRA / 不用嵌入（空=关，不是"用默认"）
+        else:
+            out[key] = _resolve_path(raw, root)
     for key in _FLOAT_KEYS:
         out[key] = float(_num(env, key, float(DEFAULTS[key])))
     for key in _INT_KEYS:
@@ -281,15 +286,17 @@ class Engine:
 
     # ---------------- 合成 ----------------
     def run_infer(self, text, caption, cfg_caption, out_wav, ship="albion", seed=None,
-                  min_seconds=None, duration_report=None, text_tagged=None):
+                  min_seconds=None, duration_report=None, text_tagged=None, cfg=None):
         """一句 → 一个 wav。签名与 v4.1 `_run_infer` 一致（多收 `text_tagged`）。
 
         `cfg_caption` / `min_seconds` / `duration_report` 是 v4.1 的旋钮：v5 用自己的四个 cfg、
         时长倍率与时长预测器，收到就忽略（保持调用契约不变）。
+        `cfg`（可选，调参用）：传一份 `config()` 同形的配置覆盖本次调用的参数，模型不重载；
+        生产不传，用实例自己的配置。
         """
         runtime = self._load()             # 先把 v5 的路径放进 sys.path，再 import 同名包
         from irodori_tts.inference_runtime import SamplingRequest, save_wav
-        cfg = self.cfg
+        cfg = self.cfg if cfg is None else cfg
         assets = resolve_assets(ship, cfg, self._refs_for_ship(ship), warn=self._log)
         used_seed = int(seed) if seed is not None else secrets.randbelow(2 ** 31)
         kw = request_kwargs(text, text_tagged, caption, used_seed, cfg, assets)

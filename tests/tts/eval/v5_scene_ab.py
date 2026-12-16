@@ -139,7 +139,7 @@ SHUFFLE_SEED = 20261216         # A/B/C 顺序的固定随机种子
 SHELL_SEG_GAP_S = 0.10          # 壳侧段间固定间隔（生产 9885 之外由桌面壳叠的那一段）
 TARGET_RMS_DBFS = -20.0
 PEAK_CEIL_DBFS = -1.0
-WHISPER_LINES = ("L10",)        # 耳语：响度不按有声帧 RMS 拉平
+WHISPER_LINES = ("L10", "S02")      # 耳语：响度不按有声帧 RMS 拉平（S02 = 67 调参的耳语句）
 FORBIDDEN_PAGE_WORDS = ("v4", "v5", "old", "new", "lora", "embed")
 
 _TAG = re.compile(r"\[[^\[\]]*\]")
@@ -760,7 +760,7 @@ SIM_MIN_CHUNK_S = 1.0           # 短于 1 秒的段量不了相似度（CAM++ �
 # 2026-12-16：1–2 秒的段照旧量、写进记录，但**不参与过关**（抽泣、笑声、短句上那把尺子不稳）；
 # 只有 ≥ 2 秒的段才按 SIM_MIN 判。
 SIM_PASS_MIN_S = 2.0
-SIM_SKIP_LINES = ("L10",)       # 耳语不判相似度（没有稳定音高/发声，那把尺子在这里没意义）
+SIM_SKIP_LINES = ("L10", "S02")   # 耳语不判相似度（没有稳定音高/发声，那把尺子在这里没意义）
 
 # 「原声平均声纹」用除参考音外的全部阿尔比恩原声（与 v5_ab_measure / v5_tag_swap_measure 同一把尺子）
 _CAM = {}
@@ -990,7 +990,9 @@ def judge_verdict(meas: dict, line_id: str = "", plain: str = "") -> dict:
         why.append("切不出一段有声的（整条都是静音/噪声）")
     for c in chunks:
         tag = "%s-%ss" % (c["t0"], c["t1"])
-        if c["dur"] < CHUNK_MIN_S:
+        if line_id in WHISPER_LINES:
+            c["f0_skipped"] = "whisper_line"   # 耳语句（L10/S02）：F0 门槛不套它，只看错字/标签
+        elif c["dur"] < CHUNK_MIN_S:
             c["f0_skipped"] = "too_short"
         elif c["f0_median"] is None or c["voiced_ratio"] < F0_SKIP_VOICED:
             c["f0_skipped"] = "no_pitch"       # 耳语等：只看 ASR/相似度
