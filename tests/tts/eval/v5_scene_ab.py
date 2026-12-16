@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""12 句场景台词盲听：现在的声音（生产 v4.1）对 v5 + 标签（2026-12-16，任务 #63）。
+"""12 句场景台词盲听：现在的声音（生产 v4.1）× v5 + 标签 × v5 + LoRA + 说话人嵌入。
 
-两组：
+#64（2026-12-16）起三组，判定同一套：
   O = 现在的声音。**走生产真实链路**，不是旧脚本那种「场景 + normal 档」的写死描述：
       ① 情绪：`bridge.to_japanese_ex(zh)` 真调一次翻译，只留情绪字段，译文丢掉换成我们的
          `ja_plain`（念的字两边必须一样），结果缓存在 `emotion_zh.json`，重跑不再调用；
@@ -16,14 +16,19 @@
          tier/level/codebook_version/caption_mode），一个子段一个 `/v2/render` 请求。
   N = v5：`ja_tagged` 整句一次合成，`style_en` 作 Style caption，音色来源 `--ref-embed`
       （不给就用 #51 那 6 条参考音），其余参数全用上游默认（40 步、cfg-scale-tag 5、speaker 5、style 5）。
+  L = v5 + LoRA + 说话人嵌入（#64 加的第三组）：文本/风格/种子/判定/整形/响度全同 N，
+      只是多挂 `--lora-adapter <目录>` 与 `--ref-embed <文件>`（两个都必填，缺一个直接报错，
+      绝不悄悄退回参考音）；`--duration-scale` 默认 1.0。
 
-过关（两组同一规则，依次试 44、45、46，取第一条过的，不挑好听的）：
-  * ASR 回读没有漏字或多字、没有念出标签；
+过关（三组同一规则，依次试 44、45、46，取第一条过的，不挑好听的）：
+  * ASR 回读**归一化后**没有漏字或多字、没有念出标签（归一化见 `normalize_spoken`：写法不同、
+    非语言声音不算；读音真不同的照旧算）；
   * 按 ≥0.3 s 静音把每条切成段，**每段**单独看 F0 中位 ≥ 260 Hz（短于 0.5 s、或有声比例 < 0.15
     的段——耳语/气声——跳过 F0）；
-  * **每段**（≥1 s、不是耳语句）对原声平均声纹的相似度 ≥ 0.6（`v5_ab_measure` / `v5_tag_swap_measure`
-    那把尺子）；
-  * 三个种子都不过就用 44 并在 `decisions.json` 里标红。**所有试过的 wav 都留着。**
+  * **每段 ≥ 2 s**（不是耳语句）对原声平均声纹的相似度 ≥ 0.6（1–2 s 的段照样量、写进记录，
+    但不参与过关——抽泣、笑声、短句上那把尺子不稳）；
+  * 三个种子都不过就不标过关、取归一化后「漏字 + 多字」最少的一颗（相同取小种子）并在
+    `decisions.json` 里标红。**所有试过的 wav 都留着。**
 
 气口整形（两组同一套，见 `shape_keep_breath`）：按生产 `gap_shaper` 的首尾定长，但**被裁掉的那一侧
 只要峰值高于 −45 dBFS 就不裁**（句首吸气、句尾叹气、抽鼻子都很轻，不能连它们一起切），并逐条记录
@@ -56,7 +61,15 @@
     tts/irodori-v5/.venv/Scripts/python.exe tests/tts/eval/v5_scene_ab.py --render-n \
         --ref-embed tts/irodori-v5/outputs/albion_si/checkpoint_0001000.speaker.safetensors
 
-    # 3) 出盲听页（不用显卡）
+    # 2b) L 组：v5 + LoRA + 说话人嵌入（同样要显卡，参数都必填；可与 N 组同一进程分两次跑）
+    tts/irodori-v5/.venv/Scripts/python.exe tests/tts/eval/v5_scene_ab.py --render-l \
+        --lora-adapter tts/irodori-v5/outputs/albion_lora/final \
+        --ref-embed tts/irodori-v5/outputs/albion_si/checkpoint_0001250.speaker.safetensors
+
+    # 2c) 只用 CPU 重判（改过归一化/门槛后不用重跑听写）：旧 decisions.json 备份成 decisions_v1.json
+    ear/.venv/Scripts/python.exe tests/tts/eval/v5_scene_ab.py --rejudge
+
+    # 3) 出盲听页（不用显卡；每题 A/B/C 三条，六种排列各 2 题）
     ear/.venv/Scripts/python.exe tests/tts/eval/v5_scene_ab.py --page
 
 产物：
@@ -65,9 +78,12 @@
         plan_o.json          O 组最终发给 :9889 的 units（caption/cfg/family/切段/情绪）
         o/<id>_seed<种子>.wav   O 组每一次尝试（整形+拼接后；raw/ 里是逐子段原样）
         n/<id>_seed<种子>.wav   N 组每一次尝试
-        decisions.json       每条选中的种子、试了几次、每次为什么淘汰
-    tests/output/listen-scene-20261216/index.html + q??_A/B.wav   盲听页（A/B 已打乱）
-    tests/output/tts-v5-scene-20261216/scene_key.json             答案（在页面目录外面）
+        l/<id>_seed<种子>.wav   L 组每一次尝试
+        decisions.json       每条选中的种子、试了几次、每次为什么淘汰（含归一化后的漏/多与差异）
+        decisions_v1.json    --rejudge 之前的旧判定（只在第一次备份）
+        rejudge_v2.json      --rejudge 的对比摘要
+    tests/output/listen-scene-20261216/index.html + q??_A/B/C.wav   盲听页（A/B/C 已打乱）
+    tests/output/tts-v5-scene-20261216/scene_key.json              答案（在页面目录外面）
 """
 from __future__ import annotations
 
@@ -75,11 +91,14 @@ import argparse
 import asyncio
 import copy
 import datetime
+import difflib
 import io
+import itertools
 import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -111,16 +130,17 @@ SEEDS = (44, 45, 46)
 REF_WAVS = ("004.wav", "016.wav", "019.wav", "021.wav", "022.wav", "071.wav")
 F0_MIN = 260.0                  # 段内 F0 中位低于这个数 = 男声漂移，不合格
 F0_SKIP_VOICED = 0.15           # 有声比例低于这个（耳语/气声）⇒ 这段没有稳定音高，只查 ASR
+# 漏字/多字的阈值按**归一化后**的字数算（2026-12-16：v1 的漏字大多是写法不同，见 normalize_spoken）。
 # 旧脚本（v5_ab_measure.asr_readback）只报「漏字」，没有显式阈值；按它自己的生产臂实测噪声
 # （v4.1 漏字均值 1.4、最多 5，多数是「指揮官」听成「敷館」这类同形词）定 2 字，多字同口径。
 ASR_MAX_MISSING = 2
 ASR_MAX_EXTRA = 2
-SHUFFLE_SEED = 20261216         # A/B 顺序的固定随机种子
+SHUFFLE_SEED = 20261216         # A/B/C 顺序的固定随机种子
 SHELL_SEG_GAP_S = 0.10          # 壳侧段间固定间隔（生产 9885 之外由桌面壳叠的那一段）
 TARGET_RMS_DBFS = -20.0
 PEAK_CEIL_DBFS = -1.0
 WHISPER_LINES = ("L10",)        # 耳语：响度不按有声帧 RMS 拉平
-FORBIDDEN_PAGE_WORDS = ("v4", "v5", "old", "new")
+FORBIDDEN_PAGE_WORDS = ("v4", "v5", "old", "new", "lora", "embed")
 
 _TAG = re.compile(r"\[[^\[\]]*\]")
 _SCOPED = re.compile(r"</?(?:soft|whisper|slow|fast|forceful|emphasis|stress)>")
@@ -237,6 +257,90 @@ def strip_emoji(text: str) -> str:
 def spoken_len(text: str) -> int:
     """朗读字数（空白与标点不算）—— 与 `bridge_v2._ja_spoken_len` 同口径。"""
     return prod()["bridge_v2"]._ja_spoken_len(text)
+
+
+# ---------------------------------------------------------------- 念的字怎么比（写法归一化）
+# 2026-12-16 主脑：v1 的「漏字」大多是**写法不同**（听写把汉字写成假名、换个同音写法），不是
+# 念错。两边先过同一张写法对照表、统一成假名，再比。表里只收「同一个读法、不同写法」；
+# 读音真不同的（仲のいって/泣かないって、しきか/指揮官、せみます/すみません、実断/じっと、
+# 終わって/割って、頼まえ/棚へ……）**一律不进表**，照旧算漏字。
+ORTHO = (
+    # 片假名/汉字混写的专有名词（L02 的「ティーカップ」被听写成「Tカップ」）
+    ("ティーカップ", "てぃーかっぷ"),
+    ("Tカップ", "てぃーかっぷ"),
+    # 汉字 ↔ 假名：同一个读法
+    ("ほんとう", "ほんとう"),          # L03「ほんとう」被听写成「本当」
+    ("本当", "ほんとう"),
+    ("美味しい", "おいしい"),          # L03
+    ("美味し", "おいし"),
+    ("綺麗", "きれい"),                # L04
+    ("野花", "のばな"),                # L04
+    ("ノバナ", "のばな"),
+    ("裏山", "うらやま"),              # L04
+    ("うら山", "うらやま"),
+    ("羨ま", "うらやま"),              # L04 听写成「羨ま」
+    ("お代わり", "おかわり"),          # L03
+    ("小猫", "こねこ"),                # L10
+    ("子猫", "こねこ"),
+    ("えええと", "ええと"),            # L06 参考句是「え、ええと」，标点去掉后多一个 え
+    ("ええっと", "ええと"),
+    ("嬉し", "うれし"),                # L03
+    ("付い", "つい"),                  # L11「付いて」= ついて
+    ("香り", "かおり"),                # L03「お香り」（读 かおり）≠「おかわり」，只统一写法
+    ("起こ", "おこ"),                  # L10「起こさない」= おこさない
+    ("紅茶", "こうちゃ"),              # L07 被听写成「香茶」（同音）
+    ("香茶", "こうちゃ"),
+)
+_ORTHO_SORTED = tuple(sorted(ORTHO, key=lambda kv: -len(kv[0])))
+
+# 非语言声音：不参与漏字/多字（两边都先摘掉，单独列出来报告）。顺序长的在前。
+NONVERBAL_PATTERN = re.compile("|".join((
+    "うっうっ", "うふふ+", "ふふ+", "フフッ+", "フフ+", "えへへ+", "へへへ+", "あはは+",
+    "うぅ+", "うっ+", "あぅ+", "ぐすっ+", "ぐす+", "ふぁあ+", "ふぅ+", "ふっ+", "ふー+",
+    "ふん+", "うーん+", "うー+", "しー+っ?", "んっ+",
+)))
+
+# 标点（两边都去掉；与 v5_ab_measure 的口径一致，另加括号/引号等页面里会用到的）
+_PUNCT_JA = re.compile(r"[、。！？!?…‥・「」『』（）()\[\]【】「」\s,.\-–—~〜\"'“”‘’]")
+
+
+def nonverbal_tokens(text: str) -> list[str]:
+    """这句里出现的非语言声音（保留原写法，报告用）。"""
+    return NONVERBAL_PATTERN.findall(text or "")
+
+
+def normalize_spoken(text: str, drop_nonverbal: bool = True) -> str:
+    """归一化成「念出来的音」：去标签 → 去非语言声音 → 写法对照表 → 去标点/长音/促音。
+
+    两边（原文 `ja_plain` 与 ASR 回读）走同一个函数，所以写法差异不再算漏字。
+    """
+    t = strip_tags(text or "")
+    if drop_nonverbal:
+        t = NONVERBAL_PATTERN.sub("", t)
+    for a, b in _ORTHO_SORTED:
+        if a in t:
+            t = t.replace(a, b)
+    t = _PUNCT_JA.sub("", t)
+    return t.replace("ー", "").replace("っ", "").replace("ッ", "")
+
+
+def compare_spoken(plain: str, heard: str) -> dict:
+    """归一化后逐字比：返回漏字/多字、差异片段（报告用）与两边摘掉的非语言声音。"""
+    ref = normalize_spoken(plain)
+    hyp = normalize_spoken(heard or "")
+    sm = difflib.SequenceMatcher(None, ref, hyp, autojunk=False)
+    matched = sum(b.size for b in sm.get_matching_blocks())
+    diff = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        diff.append({"op": tag, "ref": ref[i1:i2], "asr": hyp[j1:j2],
+                     "at": i1, "ref_ctx": ref[max(0, i1 - 4):i2 + 4]})
+    return {"missing": int(len(ref) - matched), "extra": int(len(hyp) - matched),
+            "matched": int(matched), "ref_chars": len(ref), "asr_chars": len(hyp),
+            "ref_norm": ref, "asr_norm": hyp, "diff": diff,
+            "nonverbal_ref": nonverbal_tokens(plain),
+            "nonverbal_asr": nonverbal_tokens(heard or "")}
 
 
 def _boundaries(text: str, chars: str) -> list[int]:
@@ -652,7 +756,10 @@ def peak_db(y: np.ndarray) -> float:
 CHUNK_MIN_GAP_S = 0.3           # 这么长的静音就算一段的边界（≥0.3 s 的停顿）
 CHUNK_MIN_S = 0.5               # 短于这个的段不判 F0（切出来的气口碎片）
 SIM_MIN = 0.6                   # 任一段对「原声平均声纹」的余弦低于这个 ⇒ 不过关
-SIM_MIN_CHUNK_S = 1.0           # 短于 1 秒的段不判相似度（CAM++ 在这个长度上不可信）
+SIM_MIN_CHUNK_S = 1.0           # 短于 1 秒的段量不了相似度（CAM++ 在这个长度上不可信）
+# 2026-12-16：1–2 秒的段照旧量、写进记录，但**不参与过关**（抽泣、笑声、短句上那把尺子不稳）；
+# 只有 ≥ 2 秒的段才按 SIM_MIN 判。
+SIM_PASS_MIN_S = 2.0
 SIM_SKIP_LINES = ("L10",)       # 耳语不判相似度（没有稳定音高/发声，那把尺子在这里没意义）
 
 # 「原声平均声纹」用除参考音外的全部阿尔比恩原声（与 v5_ab_measure / v5_tag_swap_measure 同一把尺子）
@@ -854,23 +961,26 @@ class Judge:
         return out
 
 
-def judge_verdict(meas: dict, line_id: str = "") -> dict:
-    """一条样音过关吗？返回 {'passed', 'why', 'asr', 'chunks'}
+def judge_verdict(meas: dict, line_id: str = "", plain: str = "") -> dict:
+    """一条样音过关吗？返回 {'passed', 'why', 'asr', 'chunks', 'norm', 'counts'}
 
-    过关 = ① ASR 回读没有漏字/多字、没有念出标签；② **每一段**（按 ≥0.3 s 静音切开）F0 中位
-    不低于 260 Hz（短于 0.5 s、或有声比例 < 0.15 的段——耳语/气声——跳过 F0）；
-    ③ **每一段**（≥1 s、不是耳语句）对原声平均声纹的相似度不低于 0.6。
+    过关 = ① ASR 回读**归一化后**没有漏字/多字（写法不同、非语言声音不算，见 `compare_spoken`）、
+    没有念出标签；② **每一段**（按 ≥0.3 s 静音切开）F0 中位不低于 260 Hz（短于 0.5 s、或有声
+    比例 < 0.15 的段——耳语/气声——跳过 F0）；③ **每一段 ≥ 2 s**（不是耳语句）对原声平均声纹的
+    相似度不低于 0.6；1–2 s 的段照样量出 `sim` 写进记录，但不参与过关。
     """
     asr = meas.get("asr") or {}
     chunks = meas.get("chunks") or []
     why = []
+    norm = None
     if asr.get("error"):
         why.append("回读失败：%s" % asr["error"])
     else:
-        if int(asr.get("missing") or 0) > ASR_MAX_MISSING:
-            why.append("漏字 %s > %d" % (asr.get("missing"), ASR_MAX_MISSING))
-        if int(asr.get("extra") or 0) > ASR_MAX_EXTRA:
-            why.append("多字 %s > %d" % (asr.get("extra"), ASR_MAX_EXTRA))
+        norm = compare_spoken(plain, asr.get("asr") or "")
+        if norm["missing"] > ASR_MAX_MISSING:
+            why.append("漏字 %d > %d（归一化后）" % (norm["missing"], ASR_MAX_MISSING))
+        if norm["extra"] > ASR_MAX_EXTRA:
+            why.append("多字 %d > %d（归一化后）" % (norm["extra"], ASR_MAX_EXTRA))
         words = [w for w in (asr.get("english") or []) if w not in ("ok", "mm", "hmm")]
         if words:
             why.append("念出英文/标签：%s" % ",".join(words))
@@ -891,11 +1001,15 @@ def judge_verdict(meas: dict, line_id: str = "") -> dict:
                 c["sim_skipped"] = "no_embed"
             elif line_id in SIM_SKIP_LINES:
                 c["sim_skipped"] = "whisper_line"
+            elif c["dur"] < SIM_PASS_MIN_S:
+                c["sim_skipped"] = "under_2s"   # 量了、记录里留着，但不参与过关
             elif c["sim"] < SIM_MIN:
                 why.append("%s 音色相似度 %.3f < %.2f" % (tag, c["sim"], SIM_MIN))
         else:
             c["sim_skipped"] = "too_short"
-    return {"passed": not why, "why": why, "asr": asr, "chunks": chunks}
+    counts = None if norm is None else {"missing": norm["missing"], "extra": norm["extra"]}
+    return {"passed": not why, "why": why, "asr": asr, "chunks": chunks,
+            "norm": norm, "counts": counts}
 
 
 # ---------------------------------------------------------------- 渲染
@@ -986,13 +1100,19 @@ def v5_runtime(args):
     return runtime
 
 
-def render_n_attempt(runtime, line: dict, seed: int, path: Path, args) -> dict:
+def render_n_attempt(runtime, line: dict, seed: int, path: Path, args, group: str = "N") -> dict:
+    """v5 一条 × 一颗种子。N = 参考音/嵌入；L = 同一套再加上 LoRA 与说话人嵌入。"""
     from irodori_tts.inference_runtime import SamplingRequest, save_wav
     kwargs = {"text": line["ja_tagged"], "style_caption": line["style_en"], "seed": int(seed)}
-    if args.ref_embed:
+    if group == "L":
+        kwargs["ref_embed"] = str(Path(args.ref_embed).resolve())     # run_render 先查过存在
+        kwargs["lora_adapter"] = str(Path(args.lora_adapter).resolve())
+    elif args.ref_embed:
         kwargs["ref_embed"] = str(Path(args.ref_embed).resolve())
     else:
         kwargs["ref_wavs"] = [str(REF_DIR / n) for n in REF_WAVS]
+    if float(getattr(args, "duration_scale", 1.0) or 1.0) != 1.0:
+        kwargs["duration_scale"] = float(args.duration_scale)
     req = SamplingRequest(**kwargs)
     t0 = time.perf_counter()
     res = runtime.synthesize(req, log_fn=None)
@@ -1004,6 +1124,8 @@ def render_n_attempt(runtime, line: dict, seed: int, path: Path, args) -> dict:
             "used_seed": int(res.used_seed),
             "cfg_scale_tag": req.cfg_scale_tag, "cfg_scale_speaker": req.cfg_scale_speaker,
             "cfg_scale_style": req.cfg_scale_style, "num_steps": req.num_steps,
+            "duration_scale": float(req.duration_scale),
+            "lora_adapter": kwargs.get("lora_adapter"),
             "speaker_source": kwargs.get("ref_embed") or "ref_wavs"}
 
 
@@ -1016,21 +1138,36 @@ def _needs_try(entry, seed) -> bool:
     return seed not in {a.get("seed") for a in entry.get("attempts") or []}
 
 
-def _settle(entry) -> None:
-    """三颗种子都试完还没过关时的收尾：44 优先（那一次得真有文件），否则最小的可用种子。
+def _attempt_cost(att) -> tuple[int, int]:
+    """收尾挑种子用的代价：归一化后（漏字 + 多字），没有判定数据的排最后。"""
+    c = att.get("counts") or {}
+    if c.get("missing") is None or c.get("extra") is None:
+        return (10 ** 6, 10 ** 6)
+    return (int(c["missing"]) + int(c["extra"]), int(c["missing"]))
 
-    三颗全渲染失败 ⇒ `chosen` 留 None 并标 `all_failed`（`run_render` 末尾会明确打印、返回非 0）。
+
+def _settle(entry) -> None:
+    """三颗种子都试完还没过关时的收尾：取归一化后「漏字 + 多字」最少的，相同取小种子。
+
+    2026-12-16 改：v1 固定取 44，结果 O L01 那种 44 号句尾整段没念出来的版本被选中，对 O 组
+    不公平。三颗全渲染失败 ⇒ `chosen` 留 None 并标 `all_failed`（`run_render` 末尾会报错）。
     """
     if entry.get("chosen") is not None:
         return
     attempts = entry.get("attempts") or []
     if not set(SEEDS) <= {a.get("seed") for a in attempts}:
         return                                   # 还有种子没试，轮不到收尾
-    usable = sorted(a["seed"] for a in attempts if not a.get("failed") and a.get("file"))
-    entry["chosen"] = SEEDS[0] if SEEDS[0] in usable else (usable[0] if usable else None)
+    usable = [a for a in attempts if not a.get("failed") and a.get("file")]
     entry["fallback_red"] = True                 # 三个都不过：无论用哪颗都标红
-    if entry["chosen"] is None:
+    if not usable:
+        entry["chosen"] = None
         entry["all_failed"] = True
+        return
+    best = min(usable, key=lambda a: (_attempt_cost(a), a["seed"]))
+    entry["chosen"] = best["seed"]
+    entry["fallback_cost"] = {"missing": (best.get("counts") or {}).get("missing"),
+                              "extra": (best.get("counts") or {}).get("extra")}
+    entry["fallback_note"] = "三个种子都不过：取归一化后漏+多最少的一颗（seed %d）" % best["seed"]
 
 
 def run_seeds(lines, entries, render_one, judge_round, seeds=SEEDS, log=print) -> dict:
@@ -1101,6 +1238,26 @@ def run_render(group: str, lines, args) -> int:
             print("[O] 连不上 %s：%s\n    渲染这一单要先在生产上起 :9889（本脚本不起服务）"
                   % (args.server, e), file=sys.stderr)
             return 3
+    if group == "L":
+        # 第三组：v5 + LoRA + 说话人嵌入。缺一个就直接报错，绝不悄悄退回参考音。
+        if not args.lora_adapter:
+            print("[L] 缺 --lora-adapter <LoRA 目录>（v5 + LoRA + 说话人嵌入这一组必须给）",
+                  file=sys.stderr)
+            return 3
+        if not args.ref_embed:
+            print("[L] 缺 --ref-embed <说话人嵌入文件>（不会退回 6 条参考音）", file=sys.stderr)
+            return 3
+        if not Path(args.lora_adapter).is_dir():
+            print("[L] LoRA 目录不存在：%s" % args.lora_adapter, file=sys.stderr)
+            return 3
+        if not Path(args.ref_embed).is_file():
+            print("[L] 说话人嵌入不存在：%s" % args.ref_embed, file=sys.stderr)
+            return 3
+        runtime = v5_runtime(args)
+        meta_extra["v5_ref"] = str(Path(args.ref_embed))
+        meta_extra["v5_lora"] = str(Path(args.lora_adapter))
+        meta_extra["v5_duration_scale"] = float(args.duration_scale or 1.0)
+        meta_extra["v5_checkpoint"] = str(Path(args.checkpoint))
     if group == "N":
         if not args.ref_embed and not all((REF_DIR / n).is_file() for n in REF_WAVS):
             print("[N] 参考音不全：%s" % (REF_DIR,), file=sys.stderr)
@@ -1108,6 +1265,8 @@ def run_render(group: str, lines, args) -> int:
         runtime = v5_runtime(args)
         meta_extra["v5_ref"] = (str(Path(args.ref_embed)) if args.ref_embed else list(REF_WAVS))
         meta_extra["v5_checkpoint"] = str(Path(args.checkpoint))
+        if args.lora_adapter:
+            meta_extra["v5_lora_ignored"] = str(Path(args.lora_adapter))   # N 组不挂 LoRA
     def render_one(line, seed):
         """一条 × 一颗种子：渲染 → 拼接整形 → 落盘，返回写进 attempts 的记录。"""
         joined = out_dir / ("%s_seed%d.wav" % (line["id"], seed))
@@ -1131,7 +1290,7 @@ def run_render(group: str, lines, args) -> int:
             if joined.is_file() and not args.force:
                 att["reused"] = True
             else:
-                att.update(render_n_attempt(runtime, line, seed, raw, args))
+                att.update(render_n_attempt(runtime, line, seed, raw, args, group))
                 y, sr, info = join_shaped([raw], line["zh"])
                 write_wav(joined, y, sr)
                 att.update(join=info, seconds_audio=round(len(y) / sr, 3))
@@ -1151,10 +1310,15 @@ def run_render(group: str, lines, args) -> int:
         for line in todo:
             att = atts[line["id"]]
             got = judge_verdict(meas_all.get(att["joined"]) or
-                                {"asr": {"error": "没有测量结果"}, "chunks": []}, line["id"])
+                                {"asr": {"error": "没有测量结果"}, "chunks": []},
+                                line["id"], line["ja_plain"])
             att.update({"passed": got["passed"], "why": got["why"],
-                        "asr_missing": (got["asr"] or {}).get("missing"),
-                        "asr_extra": (got["asr"] or {}).get("extra"),
+                        "asr_missing": (got["counts"] or {}).get("missing"),
+                        "asr_extra": (got["counts"] or {}).get("extra"),
+                        "asr_missing_raw": (got["asr"] or {}).get("missing"),
+                        "asr_extra_raw": (got["asr"] or {}).get("extra"),
+                        "counts": got["counts"],
+                        "norm": got["norm"],
                         "asr": (got["asr"] or {}).get("asr"),
                         "asr_english": (got["asr"] or {}).get("english"),
                         "chunks": got["chunks"]})
@@ -1186,11 +1350,98 @@ def run_render(group: str, lines, args) -> int:
         for k in sorted(entries))))
     red = [k for k, v in entries.items() if v.get("fallback_red")]
     if red:
-        print("[%s] 三个种子都不过（用能用的最小种子，标红）：%s" % (group, ",".join(red)))
+        print("[%s] 三个种子都不过（取漏+多最少的一颗，标红）：%s" % (group, ",".join(red)))
     dead = [k for k, v in entries.items() if v.get("all_failed") or v.get("chosen") is None]
     if dead:
         print("[%s] 三次渲染全失败，没有可用音频：%s" % (group, ",".join(dead)), file=sys.stderr)
         return 4
+    return 0
+
+
+# ---------------------------------------------------------------- 重判（只用 CPU，不重跑听写）
+
+BATCH_GROUPS = ("O", "N", "L")
+
+
+def _rejudge_entry(entry, line) -> dict:
+    """按新规则重算一条的全部 attempt，再重选种子；返回与 v1 的对比。"""
+    before = {"chosen": entry.get("chosen"), "red": bool(entry.get("fallback_red"))}
+    for att in entry.get("attempts") or []:
+        if att.get("failed"):
+            continue
+        if "asr_missing_raw" not in att:              # v1 的数留一份，报告里对照
+            att["asr_missing_raw"] = att.get("asr_missing")
+            att["asr_extra_raw"] = att.get("asr_extra")
+        heard = att.get("asr")
+        if not heard:
+            att["passed"] = False
+            att["why"] = ["回读失败：没有存下回读文字"]
+            att["counts"] = None
+            continue
+        got = judge_verdict({"asr": {"asr": heard, "english": att.get("asr_english") or [],
+                                     "missing": att.get("asr_missing_raw"),
+                                     "extra": att.get("asr_extra_raw")},
+                             "chunks": att.get("chunks") or []},
+                            line["id"], line["ja_plain"])
+        att.update({"passed": got["passed"], "why": got["why"],
+                    "asr_missing": (got["counts"] or {}).get("missing"),
+                    "asr_extra": (got["counts"] or {}).get("extra"),
+                    "counts": got["counts"], "norm": got["norm"], "chunks": got["chunks"]})
+    for k in ("fallback_red", "fallback_cost", "fallback_note", "all_failed"):
+        entry.pop(k, None)
+    entry["chosen"] = None
+    for seed in SEEDS:                                # 老规矩：第一颗过关的就用
+        att = next((a for a in entry["attempts"]
+                    if a.get("seed") == seed and not a.get("failed") and a.get("file")), None)
+        if att and att.get("passed"):
+            entry["chosen"] = seed
+            break
+    _settle(entry)
+    return {"before": before,
+            "after": {"chosen": entry.get("chosen"), "red": bool(entry.get("fallback_red"))}}
+
+
+def run_rejudge(args) -> int:
+    """对已有 wav 重跑归一化后的判定（只用 CPU，不重跑听写、不碰显卡）。
+
+    回读文字与分段数据都在 decisions.json 里，重算漏字/多字与每段 F0/相似度后重选种子。
+    旧文件先备份成 `decisions_v1.json`（只在第一次、不覆盖已有备份）。
+    """
+    path = OUT / "decisions.json"
+    if not path.is_file():
+        print("[rejudge] 没有 %s（先跑 --render-o / --render-n / --render-l）" % path,
+              file=sys.stderr)
+        return 3
+    backup = OUT / "decisions_v1.json"
+    if not backup.is_file():
+        shutil.copy2(path, backup)
+        print("[rejudge] 旧判定备份到 %s" % backup, flush=True)
+    else:
+        print("[rejudge] 备份已存在，保留不覆盖：%s" % backup, flush=True)
+    decisions = json.loads(path.read_text(encoding="utf-8"))
+    lines = {l["id"]: l for l in load_lines(Path(args.data))}
+    summary = {}
+    for group in BATCH_GROUPS:
+        if group not in decisions:
+            continue
+        summary[group] = {lid: _rejudge_entry(decisions[group][lid], lines[lid])
+                          for lid in sorted(decisions[group]) if lid in lines}
+    path.write_text(json.dumps(decisions, ensure_ascii=False, indent=1), encoding="utf-8")
+    (OUT / "rejudge_v2.json").write_text(json.dumps(
+        {"note": "归一化后的重判（%s）；旧文件 decisions_v1.json" % _now(),
+         "orthography": [list(kv) for kv in ORTHO],
+         "nonverbal_pattern": NONVERBAL_PATTERN.pattern,
+         "groups": summary}, ensure_ascii=False, indent=1), encoding="utf-8")
+    for group in BATCH_GROUPS:
+        if group not in summary:
+            continue
+        print("\n[rejudge %s] 句：v1 种子/红 → v2 种子/红" % group)
+        for lid, s in summary[group].items():
+            changed = "" if s["before"] == s["after"] else "   ← 变了"
+            print(" %s  seed %s→%s  red %s→%s%s" % (
+                lid, s["before"]["chosen"], s["after"]["chosen"],
+                s["before"]["red"], s["after"]["red"], changed))
+    print("\n[rejudge] 写完 %s 与 %s" % (path, OUT / "rejudge_v2.json"))
     return 0
 
 
@@ -1222,60 +1473,88 @@ def _now() -> str:
 
 # ---------------------------------------------------------------- 盲听页
 
-def ab_flags(n: int = 12) -> list[bool]:
-    """固定的 A/B 打乱：一半对一半，同一份数据永远得到同一结果（`--selftest` 复现检查）。"""
-    rng = random.Random(SHUFFLE_SEED)
-    flags = [True] * (n // 2) + [False] * (n - n // 2)
-    rng.shuffle(flags)
-    return flags
+def abc_orders(n: int = 12) -> list[tuple]:
+    """固定的 A/B/C 排列：六种「哪组放 A/B/C」尽量平均，同一份数据永远得到同一结果。
+
+    12 题时每种排列正好 2 题；`--selftest` 检查可复现与均衡。返回值里每一项是
+    `("O","N","L")` 这类三元组，表示 A、B、C 分别是哪一组。
+    """
+    perms = list(itertools.permutations(BATCH_GROUPS))
+    orders = [perms[i % len(perms)] for i in range(n)]
+    random.Random(SHUFFLE_SEED).shuffle(orders)
+    return orders
 
 
 def _page_html(items) -> str:
-    """items = [{"q": 1, "id": "L01", "scene":…, "zh":…, "ja":…, "a": 文件名, "b": 文件名}]"""
-    CSS = ("body{font:16px/1.6 system-ui,'Microsoft YaHei',sans-serif;max-width:700px;"
+    """items = [{"q","id","scene","zh","ja","a","b","c"}]（a/b/c 是三个文件名）。"""
+    CSS = ("body{font:16px/1.6 system-ui,'Microsoft YaHei',sans-serif;max-width:720px;"
            "margin:28px auto;padding:0 16px;color:#222;background:#fbfbfb}"
            "h1{font-size:20px}fieldset{border:1px solid #ddd;border-radius:8px;"
            "margin:0 0 18px;padding:12px 16px;background:#fff}"
            "legend{font-weight:600;padding:0 6px}.scene{color:#555;margin:2px 0 8px}"
            ".zh{margin:2px 0 4px}.ja{color:#333;margin:2px 0 12px}"
            ".clip{display:flex;gap:10px;align-items:center;margin:6px 0}"
-           "audio{flex:1;min-width:0}.opts{display:flex;gap:18px;flex-wrap:wrap;margin-top:8px}"
-           "label{cursor:pointer;padding:4px 0}.note{margin-top:8px}"
+           "audio{flex:1;min-width:0}.opts{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}"
+           ".opts b{min-width:86px}label{cursor:pointer;padding:4px 0}.note{margin-top:8px}"
            ".note input{width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:6px;"
-           "font:14px system-ui}#out{font:600 16px ui-monospace,monospace;user-select:all;"
+           "font:14px system-ui}.hint{color:#c0392b;font-size:14px;min-height:20px;margin-top:4px}"
+           "#out{font:600 16px ui-monospace,monospace;user-select:all;"
            "overflow-wrap:anywhere;background:#fff;border:1px dashed #bbb;padding:10px;"
-           "border-radius:6px;min-height:44px}")
+           "border-radius:6px;min-height:44px;margin:6px 0}"
+           "#copy{padding:6px 14px;border:1px solid #bbb;border-radius:6px;background:#fff;"
+           "cursor:pointer;font:14px system-ui}")
     JS = """
-const TOK = {A:"A", B:"B", S:"差不多", N:"都不像"};
+const TOK = {A:"A", B:"B", C:"C", X:"听不出"};
 const f = document.getElementById('f'), out = document.getElementById('out');
 function val(name){
   const el = f.elements[name];
   return el ? (el.value || '') : '';
 }
-function line(){
-  const parts = [], notes = [];
+function pad(n){ return String(n).padStart(2, '0'); }
+function refresh(){
+  const parts = [], notes = [], bad = [];
   for (let i = 1; i <= NQ; i++) {
-    const q = 'q' + String(i).padStart(2, '0');
-    const v = val(q);
-    parts.push(IDS[i-1] + '=' + (v ? TOK[v] : '_'));
-    const nt = val('note' + String(i).padStart(2, '0')).trim();
-    if (nt) notes.push(IDS[i-1] + ':' + nt);
+    const q = 'q' + pad(i), tag = IDS[i-1];
+    const m = val(q + '_most'), l = val(q + '_least');
+    parts.push(tag + ' 最像=' + (m ? TOK[m] : '_') + ' 最不像=' + (l ? TOK[l] : '_'));
+    const conflict = !!m && !!l && m === l;
+    const w = document.getElementById('w' + pad(i));
+    if (w) w.textContent = conflict ? '最像和最不像选了同一条，请重选' : '';
+    if (conflict) bad.push(tag);
+    const nt = val('note' + pad(i)).trim();
+    if (nt) notes.push(tag + ':' + nt);
   }
-  out.textContent = parts.join(' ') + (notes.length ? ' | 备注 ' + notes.join(' ') : '');
+  out.textContent = parts.join(' | ')
+    + (notes.length ? ' | 备注 ' + notes.join(' ') : '')
+    + (bad.length ? ' | 待重选 ' + bad.join(',') : '');
 }
-f.addEventListener('change', line);
-f.addEventListener('input', line);
-line();
+f.addEventListener('change', refresh);
+f.addEventListener('input', refresh);
 f.addEventListener('play', e => {
   f.querySelectorAll('audio').forEach(a => { if (a !== e.target) a.pause(); });
 }, true);
+const btn = document.getElementById('copy');
+if (btn) btn.addEventListener('click', () => {
+  const text = out.textContent;
+  const done = () => { btn.textContent = '已复制'; setTimeout(() => { btn.textContent = '复制'; }, 1200); };
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) {}
+    document.body.removeChild(ta);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else { fallback(); }
+});
+refresh();
 """
     head = ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<title>阿尔比恩 盲听 12 句</title><style>%s</style></head><body>\n" % CSS)
     body = ["<h1>阿尔比恩 · 盲听 12 句</h1>",
-            "<p>每题两条说的是同一句话，只有「听起来像不像她」不同。凭第一感觉选，"
-            "听不出就选「差不多」。顺序是随机的，别猜。</p>",
+            "<p>每题三条说的是同一句话，只有「听起来像不像她」不同。先选<b>最像她的</b>，"
+            "再选<b>最不像她的</b>；听不出就选「听不出差别」。顺序是随机的，别猜。</p>",
             "<form id=\"f\">"]
     for it in items:
         body.append(
@@ -1283,16 +1562,25 @@ f.addEventListener('play', e => {
             "<p class=\"scene\">%s</p><p class=\"zh\">%s</p><p class=\"ja\">%s</p>"
             "<div class=\"clip\"><b>A</b><audio controls preload=\"none\" src=\"%s\"></audio></div>"
             "<div class=\"clip\"><b>B</b><audio controls preload=\"none\" src=\"%s\"></audio></div>"
-            "<div class=\"opts\">"
-            "<label><input type=\"radio\" name=\"q%02d\" value=\"A\">A 更像她</label>"
-            "<label><input type=\"radio\" name=\"q%02d\" value=\"B\">B 更像她</label>"
-            "<label><input type=\"radio\" name=\"q%02d\" value=\"S\">差不多</label>"
-            "<label><input type=\"radio\" name=\"q%02d\" value=\"N\">都不像</label></div>"
+            "<div class=\"clip\"><b>C</b><audio controls preload=\"none\" src=\"%s\"></audio></div>"
+            "<div class=\"opts\"><b>最像她的</b>"
+            "<label><input type=\"radio\" name=\"q%02d_most\" value=\"A\">A</label>"
+            "<label><input type=\"radio\" name=\"q%02d_most\" value=\"B\">B</label>"
+            "<label><input type=\"radio\" name=\"q%02d_most\" value=\"C\">C</label>"
+            "<label><input type=\"radio\" name=\"q%02d_most\" value=\"X\">听不出差别</label></div>"
+            "<div class=\"opts\"><b>最不像她的</b>"
+            "<label><input type=\"radio\" name=\"q%02d_least\" value=\"A\">A</label>"
+            "<label><input type=\"radio\" name=\"q%02d_least\" value=\"B\">B</label>"
+            "<label><input type=\"radio\" name=\"q%02d_least\" value=\"C\">C</label>"
+            "<label><input type=\"radio\" name=\"q%02d_least\" value=\"X\">听不出差别</label></div>"
+            "<div class=\"hint\" id=\"w%02d\"></div>"
             "<div class=\"note\"><span>备注</span>"
             "<input type=\"text\" name=\"note%02d\"></div></fieldset>"
-            % (it["q"], it["scene"], it["zh"], it["ja"], it["a"], it["b"],
-               it["q"], it["q"], it["q"], it["q"], it["q"]))
-    body.append("<p>做完把这行发回聊天里：</p><p id=\"out\"></p></form>")
+            % (it["q"], it["scene"], it["zh"], it["ja"], it["a"], it["b"], it["c"],
+               it["q"], it["q"], it["q"], it["q"],
+               it["q"], it["q"], it["q"], it["q"], it["q"], it["q"]))
+    body.append("<p>做完把这行发回聊天里：</p><p id=\"out\"></p>"
+                "<button type=\"button\" id=\"copy\">复制</button></form>")
     ids = json.dumps([it["id"] for it in items], ensure_ascii=False)
     body.append("<script>const NQ=%d, IDS=%s;%s</script>" % (len(items), ids, JS))
     body.append("</body></html>\n")
@@ -1300,7 +1588,7 @@ f.addEventListener('play', e => {
 
 
 def page_leaks(page_dir: Path, html: str = "") -> list[str]:
-    """页面目录里不能看出哪条是哪个模型：文件名与源码都不许出现 v4/v5/old/new 之类字样。"""
+    """页面目录里不能看出哪条是哪个模型：文件名与源码都不许出现 v4/v5/old/new/lora/embed 之类。"""
     bad = []
     src = html
     if page_dir.is_dir():
@@ -1324,7 +1612,7 @@ def master_loudness(wavs: dict, lines, group: str) -> dict:
     """同一套响度处理：有声帧 RMS 归一到 -20 dBFS、峰值不超 -1 dBFS；不裁剪、不变速。
 
     耳语句（`WHISPER_LINES`）不按有声帧拉平 —— 那会把耳语拉成喊 —— 改用**本组其余 11 条
-    增益的中位数**，组内相对音量保持不变。同一句的两条（O/N）走同一个函数与同样的目标。
+    增益的中位数**，组内相对音量保持不变。同一句的三条走同一个函数与同样的目标。
     """
     gains = {i: TARGET_RMS_DBFS - voiced_rms_db(*wavs[i]) for i in wavs}
     normal = [g for i, g in gains.items() if i not in WHISPER_LINES]
@@ -1350,12 +1638,13 @@ def master_loudness(wavs: dict, lines, group: str) -> dict:
 
 
 def collect_wavs(lines, decisions) -> dict:
-    """按 decisions 里选中的种子取两组的成品（三个都不过就用 44 那一版，已标红）。"""
+    """按 decisions 里选中的种子取三组成品（三个种子都不过就用收尾挑的那一版，已标红）。"""
     wavs = {}
-    for g in ("O", "N"):
+    for g in BATCH_GROUPS:
         group_dir = OUT / g.lower()
         if g not in decisions:
-            raise SystemExit("[page] decisions.json 里没有 %s 组" % g)
+            raise SystemExit("[page] decisions.json 里没有 %s 组（先跑 --render-%s）"
+                             % (g, g.lower()))
         wavs[g] = {}
         for line in lines:
             entry = decisions[g].get(line["id"]) or {}
@@ -1370,10 +1659,10 @@ def collect_wavs(lines, decisions) -> dict:
 
 
 def fake_wavs(lines, sr: int = 48000) -> dict:
-    """假音频：两组用不同频率的 1.2 s 正弦（只为验出页这一步，别当真的听）。"""
+    """假音频：三组用不同频率的 1.2 s 正弦（只为验出页这一步，别当真的听）。"""
     out = {}
     t = np.arange(int(1.2 * sr)) / float(sr)
-    for g, freq in (("O", 220.0), ("N", 660.0)):
+    for g, freq in (("O", 220.0), ("N", 440.0), ("L", 660.0)):
         y = (0.3 * np.sin(2 * np.pi * freq * t) * np.hanning(len(t))).astype("float32")
         out[g] = {line["id"]: (y.copy(), sr) for line in lines}
     return out
@@ -1384,38 +1673,40 @@ def run_page(args) -> int:
     page_dir = Path(args.page_out)
     key_path = Path(args.key_out)
     page_dir.mkdir(parents=True, exist_ok=True)
-    for old in page_dir.glob("*.wav"):        # 只清音频，别删别的
-        old.unlink()
     if args.fake:
-        decisions = {"O": {}, "N": {}}
-        for g in ("O", "N"):
+        decisions = {g: {} for g in BATCH_GROUPS}
+        for g in BATCH_GROUPS:
             for line in lines:
                 decisions[g][line["id"]] = {"chosen": SEEDS[0], "attempts": []}
         wavs = fake_wavs(lines)
-        print("[page] 假音频模式：只验出页这一步（正弦波 220/660 Hz，各 1.2 s）", flush=True)
+        print("[page] 假音频模式：只验出页这一步（正弦波 220/440/660 Hz，各 1.2 s）", flush=True)
     else:
         dec_path = OUT / "decisions.json"
         if not dec_path.is_file():
-            raise SystemExit("[page] 还没有 %s：先跑 --render-o / --render-n" % dec_path)
+            raise SystemExit("[page] 还没有 %s：先跑 --render-o / --render-n / --render-l"
+                             % dec_path)
         decisions = json.loads(dec_path.read_text(encoding="utf-8"))
+        # 三组齐全、文件都在之后才动页面目录：缺一组就报错退出，旧页面（两条对比）原样留着
         wavs = collect_wavs(lines, decisions)
+    for old in page_dir.glob("*.wav"):        # 只清音频，别删别的
+        old.unlink()
 
-    loud = {g: master_loudness(wavs[g], lines, g) for g in ("O", "N")}
-    flags = ab_flags(len(lines))
-    items, key = [], {"note": "A/B 打乱用固定种子 %d；O=现在的声音（生产 v4.1），N=v5+标签"
-                             % SHUFFLE_SEED,
+    loud = {g: master_loudness(wavs[g], lines, g) for g in BATCH_GROUPS}
+    orders = abc_orders(len(lines))
+    items, key = [], {"note": "A/B/C 排列用固定种子 %d；O=现在的声音（生产 v4.1），"
+                              "N=v5+标签，L=v5+LoRA+说话人嵌入" % SHUFFLE_SEED,
                       "shuffle_seed": SHUFFLE_SEED, "questions": []}
     for i, line in enumerate(lines):
         q = i + 1
-        o_is_a = flags[i]
-        a_file = "q%02d_A.wav" % q
-        b_file = "q%02d_B.wav" % q
-        write_wav(page_dir / a_file, *wavs["O" if o_is_a else "N"][line["id"]])
-        write_wav(page_dir / b_file, *wavs["N" if o_is_a else "O"][line["id"]])
+        order = orders[i]
+        files = {pos: "q%02d_%s.wav" % (q, pos) for pos in ("A", "B", "C")}
+        for pos, g in zip(("A", "B", "C"), order):
+            write_wav(page_dir / files[pos], *wavs[g][line["id"]])
         items.append({"q": q, "id": line["id"], "scene": line["scene"], "zh": line["zh"],
-                      "ja": line["ja_plain"], "a": a_file, "b": b_file})
-        key["questions"].append({"q": q, "id": line["id"], "A": "O" if o_is_a else "N",
-                                 "B": "N" if o_is_a else "O"})
+                      "ja": line["ja_plain"], "a": files["A"], "b": files["B"],
+                      "c": files["C"]})
+        key["questions"].append({"q": q, "id": line["id"],
+                                 **{pos: g for pos, g in zip(("A", "B", "C"), order)}})
     html = _page_html(items)
     (page_dir / "index.html").write_text(html, encoding="utf-8")
     leaks = page_leaks(page_dir, html)
@@ -1425,15 +1716,15 @@ def run_page(args) -> int:
     key["decisions"] = {g: {i: (decisions[g][i].get("chosen"),
                                len(decisions[g][i].get("attempts") or []),
                                bool(decisions[g][i].get("fallback_red")))
-                            for i in decisions[g]} for g in ("O", "N")}
+                            for i in decisions[g]} for g in BATCH_GROUPS}
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_text(json.dumps(key, ensure_ascii=False, indent=1), encoding="utf-8")
-    n_a_o = sum(1 for f in flags if f)
-    print("[page] 响度：O 中位增益 %+.1f dB / N %+.1f dB（目标 %.0f dBFS RMS，峰值 ≤ %.0f dBFS）"
-          % (loud["O"]["_median_gain_db"], loud["N"]["_median_gain_db"],
-             TARGET_RMS_DBFS, PEAK_CEIL_DBFS))
-    print("[page] %s：%d 题，O 在 A 的 %d 题 / 在 B 的 %d 题" % (
-        page_dir, len(items), n_a_o, len(items) - n_a_o))
+    print("[page] 响度中位增益：%s（目标 %.0f dBFS RMS，峰值 ≤ %.0f dBFS）" % (
+        " / ".join("%s %+.1f dB" % (g, loud[g]["_median_gain_db"]) for g in BATCH_GROUPS),
+        TARGET_RMS_DBFS, PEAK_CEIL_DBFS))
+    counts = {g: sum(1 for o in orders if o[0] == g) for g in BATCH_GROUPS}
+    print("[page] %s：%d 题 × 3 条，A 位：%s" % (
+        page_dir, len(items), " / ".join("%s %d 题" % (g, counts[g]) for g in BATCH_GROUPS)))
     print("[page] 答案写在 %s（页面目录外面）" % key_path)
     return 0
 
@@ -1441,13 +1732,13 @@ def run_page(args) -> int:
 # ---------------------------------------------------------------- 自检（不用显卡、不联网）
 
 def _selftest_seeds() -> list[str]:
-    """换种子重试的五种情况（假渲染 + 假判定，全在临时目录里，不碰 tests/output）。"""
+    """换种子重试的六种情况（假渲染 + 假判定，全在临时目录里，不碰 tests/output）。"""
     import tempfile
     problems: list[str] = []
     td = Path(tempfile.mkdtemp(prefix="scene_seeds_"))
 
-    def run(behaviour, line_ids, preset=None):
-        """behaviour[line_id][seed] = pass|fail|boom；返回 (tries, entries)。"""
+    def run(behaviour, line_ids, preset=None, counts=None):
+        """behaviour[line_id][seed] = pass|fail|boom；counts[line_id][seed] = (漏, 多)。"""
         tries = []
 
         def render_one(line, seed):
@@ -1456,10 +1747,14 @@ def _selftest_seeds() -> list[str]:
             if b == "boom":
                 raise RuntimeError("假渲染失败")
             # 不真写 wav：收尾判断只看 attempts 里有没有 file
-            return {"seed": seed, "seed_id": line["id"],
-                    "file": "%s_seed%d.wav" % (line["id"], seed),
-                    "joined": str(td / ("%s_seed%d.wav" % (line["id"], seed))),
-                    "seg_paths": []}
+            att = {"seed": seed, "seed_id": line["id"],
+                   "file": "%s_seed%d.wav" % (line["id"], seed),
+                   "joined": str(td / ("%s_seed%d.wav" % (line["id"], seed))),
+                   "seg_paths": []}
+            c = (counts or {}).get(line["id"], {}).get(seed)
+            if c is not None:
+                att["counts"] = {"missing": c[0], "extra": c[1]}
+            return att
 
         def judge_round(todo, seed, atts):
             out = {}
@@ -1524,15 +1819,76 @@ def _selftest_seeds() -> list[str]:
         problems.append("种子⑤：chosen=%r red=%r（应 45 / 标红）"
                         % (e["E"]["chosen"], e["E"].get("fallback_red")))
 
+    # ⑥ 三颗都不过：不再固定取 44，取归一化后「漏 + 多」最少的（这里 45 最少），仍标红
+    tries, e = run({"F": {}}, ["F"], counts={"F": {44: (5, 0), 45: (1, 0), 46: (3, 0)}})
+    if len(e["F"]["attempts"]) != 3:
+        problems.append("种子⑥：attempts %d 条，应 3 条" % len(e["F"]["attempts"]))
+    if e["F"]["chosen"] != 45:
+        problems.append("种子⑥：chosen=%r，应 45（漏+多最少）" % e["F"]["chosen"])
+    if not e["F"].get("fallback_red"):
+        problems.append("种子⑥：应标红")
+
     try:
         td.rmdir()
     except OSError:
         pass
     tag = {n: ("错" if any(x.startswith("种子" + n) for x in problems) else "过")
-           for n in "①②③④⑤"}
+           for n in "①②③④⑤⑥"}
     print("[selftest] 换种子：①只试44=%s ②44不过45过=%s ③全不过用44=%s(红) "
-          "④44渲染失败用45=%s(红) ⑤续跑只补45,46=%s"
-          % (tag["①"], tag["②"], tag["③"], tag["④"], tag["⑤"]))
+          "④44渲染失败用45=%s(红) ⑤续跑只补45,46=%s ⑥全红取漏+多最少=%s(红)"
+          % (tag["①"], tag["②"], tag["③"], tag["④"], tag["⑤"], tag["⑥"]))
+    return problems
+
+
+def _selftest_normalize() -> list[str]:
+    """归一化判定：写法不同不算漏字、真读错算、整段丢失算、相似度只对 ≥2 s 的段生效。"""
+    problems = []
+
+    # ① 写法不同：汉字/假名、同音写法、片假名、非语言声音都不算漏字
+    ref = "えっ、本当に美味しいケーキ……ふふ、お代わりもどうぞ。"
+    heard = "え、ほんとうにおいしいケーキ、フフッ、おかわりもどうぞ"
+    got = compare_spoken(ref, heard)
+    if got["missing"] or got["extra"]:
+        problems.append("写法归一：写法不同却记漏 %d 多 %d（差异 %s）"
+                        % (got["missing"], got["extra"], got["diff"]))
+
+    # ② 真读错：仲のいって ≠ 泣かないって（读音不同，不许进表）
+    got = compare_spoken("泣かないって決めたのに", "仲のいって決めたのに")
+    if got["missing"] < 1:
+        problems.append("写法归一：真读错的「仲のいって」没算漏字")
+
+    # ③ 整段丢失：句尾整句没念出来要算漏字
+    got = compare_spoken("やっぱり悔しくて", "やっぱり")
+    if got["missing"] <= ASR_MAX_MISSING:
+        problems.append("写法归一：整段丢失只记漏 %d 字（应 > %d）"
+                        % (got["missing"], ASR_MAX_MISSING))
+
+    # ④ 非语言声音单独列出来，不算字
+    got = compare_spoken("うぅ……ごめんなさい", "うーん、ごめんなさい")
+    if got["missing"] or got["extra"]:
+        problems.append("写法归一：抽泣声被算成漏/多（%d/%d）" % (got["missing"], got["extra"]))
+    if "うぅ" not in got["nonverbal_ref"] or "うーん" not in got["nonverbal_asr"]:
+        problems.append("写法归一：非语言声音没记下来（%s / %s）"
+                        % (got["nonverbal_ref"], got["nonverbal_asr"]))
+
+    # ⑤ 1.5 s 的段相似度低不淘汰；2.5 s 的段相似度低要淘汰（F0 都正常）
+    def chunk(dur, sim, t0=0.0):
+        return {"t0": t0, "t1": round(t0 + dur, 2), "dur": dur, "f0_median": 320.0,
+                "voiced_ratio": 0.6, "sim": sim}
+    asr_ok = {"asr": "ああ", "english": [], "missing": 0, "extra": 0}
+    v = judge_verdict({"asr": asr_ok, "chunks": [chunk(1.5, 0.30)]}, "L02", "ああ")
+    if not v["passed"]:
+        problems.append("相似度门槛：1.5 s 低相似度不该淘汰（%s）" % v["why"])
+    if v["chunks"][0].get("sim_skipped") != "under_2s":
+        problems.append("相似度门槛：1.5 s 的段没记成「量了但不判」（%s）" % v["chunks"][0])
+    v = judge_verdict({"asr": asr_ok, "chunks": [chunk(2.5, 0.30)]}, "L02", "ああ")
+    if v["passed"] or not any("相似度" in w for w in v["why"]):
+        problems.append("相似度门槛：2.5 s 低相似度应淘汰（%s）" % v["why"])
+    keys = ("写法归一：写法", "写法归一：真读错", "写法归一：整段丢失", "写法归一：抽泣声",
+            "写法归一：非语言", "相似度门槛：1.5", "相似度门槛：2.5")
+    print("[selftest] 归一化判定：写法不同不算漏字=%s 真读错算漏字=%s 整段丢失算漏字=%s "
+          "非语言声音单列=%s 1.5s低相似度不淘汰=%s 2.5s低相似度淘汰=%s"
+          % tuple("错" if any(x.startswith(k) for x in problems) else "过" for k in keys[:2] + keys[2:4] + keys[5:]))
     return problems
 
 
@@ -1563,7 +1919,7 @@ def _selftest_audio() -> list[str]:
         if len(spans) < 2:
             problems.append("分段 F0：0.5 s 静音没把合成音切成两段（切出 %d 段）" % len(spans))
         verdict = judge_verdict(dict(meas, asr={"missing": 0, "extra": 0, "english": [],
-                                                "asr": "ああ"}), "L01")
+                                                "asr": "ああ"}), "L01", "ああ")
         if verdict["passed"]:
             problems.append("分段 F0：300 Hz+150 Hz 的合成音居然判过关")
         elif not any("F0" in w for w in verdict["why"]):
@@ -1726,29 +2082,40 @@ def run_selftest(args) -> int:
                 if pair is None:
                     problems.append("%s 码本外条件 %s/%r" % (p["id"], u["family"], cap))
 
-    # 换种子重试的五种情况（假渲染 + 假判定）
+    # 换种子重试的六种情况（假渲染 + 假判定）
     problems.extend(_selftest_seeds())
+
+    # 归一化判定：写法不同不算漏字、真读错/整段丢失算、1.5 s 不判相似度、2.5 s 判
+    problems.extend(_selftest_normalize())
 
     # 合成音频：① 后半句变男声要判不过；② 头部有 −35 dBFS 的噪声不许被切掉
     problems.extend(_selftest_audio())
 
-    # A/B 打乱可复现 + 两边各一半
-    f1, f2 = ab_flags(12), ab_flags(12)
-    if f1 != f2:
-        problems.append("A/B 打乱不可复现")
-    if sum(1 for f in f1 if f) != 6:
-        problems.append("A/B 不是 6/6：%d" % sum(1 for f in f1 if f))
+    # A/B/C 排列可复现 + 六种排列平均
+    o1, o2 = abc_orders(12), abc_orders(12)
+    if o1 != o2:
+        problems.append("A/B/C 排列不可复现")
+    if len(set(o1)) != 6:
+        problems.append("A/B/C 排列不是六种：%s" % sorted(set(o1)))
+    from collections import Counter
+    perm_counts = Counter(o1)
+    if set(perm_counts.values()) != {2}:
+        problems.append("12 题里六种排列不是各 2 题：%s" % dict(perm_counts))
     items = [{"q": i + 1, "id": l["id"], "scene": l["scene"], "zh": l["zh"],
-              "ja": l["ja_plain"], "a": "q%02d_A.wav" % (i + 1), "b": "q%02d_B.wav" % (i + 1)}
+              "ja": l["ja_plain"], "a": "q%02d_A.wav" % (i + 1), "b": "q%02d_B.wav" % (i + 1),
+              "c": "q%02d_C.wav" % (i + 1)}
              for i, l in enumerate(lines)]
     html = _page_html(items)
     leaks = page_leaks(Path(args.page_out), html)
     if leaks:
         problems.append("页面源码/文件名会泄漏：%s" % "；".join(leaks))
-    if "L01" not in html or html.count("<audio") != 24:
-        problems.append("页面不是 12 题 × 两个播放器")
+    if "L01" not in html or html.count("<audio") != 36:
+        problems.append("页面不是 12 题 × 三个播放器")
     if "id=\"out\"" not in html or "NQ=12" not in html:
         problems.append("页面缺「一行答案」")
+    for need_html in ("_most", "_least", "id=\"copy\"", "最像", "最不像"):
+        if need_html not in html:
+            problems.append("页面缺 %r" % need_html)
 
     for p in problems:
         print("[selftest] FAIL " + p)
@@ -1757,7 +2124,8 @@ def run_selftest(args) -> int:
         print("[selftest] %d 项不通过" % len(problems))
         return 1
     print("[selftest] OK：12 句台词（去标签=ja_plain）、分句拼回原样、O/N 两组去标签和 emoji 后逐字相同、"
-          "9889 单元校验通过、A/B 打乱可复现且 6/6、页面无线索")
+          "9889 单元校验通过、归一化判定（写法/真读错/整段丢失/相似度只判 ≥2 s）、"
+          "换种子六种情况、A/B/C 六种排列各 2 题、页面无线索")
     if partial:
         print("[selftest] 提示：%d 句还没有真实情绪缓存（%s），上面用的是「没有情绪」的规划；"
               "跑一次 --plan-only 会补上 12 次翻译调用"
@@ -1822,20 +2190,27 @@ def run_plan_only(args) -> int:
 # ---------------------------------------------------------------- main
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="12 句场景台词的 O/N 盲听（现在的声音 × v5）")
+    ap = argparse.ArgumentParser(description="12 句场景台词的 O/N/L 盲听（现在的声音 × v5）")
     ap.add_argument("--data", default=str(DATA))
     ap.add_argument("--selftest", action="store_true", help="不用显卡、不联网的自检")
     ap.add_argument("--plan-only", action="store_true", help="打印 O 组最终发给 9889 的单元")
     ap.add_argument("--refresh-emotion", action="store_true", help="重跑 12 次翻译（默认用缓存）")
     ap.add_argument("--render-o", action="store_true", help="渲染 O 组（要 :9889）")
     ap.add_argument("--render-n", action="store_true", help="渲染 N 组（要显卡）")
-    ap.add_argument("--page", action="store_true", help="出盲听页")
+    ap.add_argument("--render-l", action="store_true",
+                    help="渲染 L 组：v5 + LoRA + 说话人嵌入（要 --lora-adapter 与 --ref-embed）")
+    ap.add_argument("--rejudge", action="store_true",
+                    help="只用 CPU：按归一化规则重判已有 wav，更新 decisions.json")
+    ap.add_argument("--page", action="store_true", help="出盲听页（A/B/C 三条）")
     ap.add_argument("--fake", action="store_true", help="--page 的假音频（正弦波）自检")
     ap.add_argument("--page-out", default=str(PAGE))
     ap.add_argument("--key-out", default=str(OUT / "scene_key.json"))
     ap.add_argument("--server", default=DEFAULT_SERVER)
     ap.add_argument("--checkpoint", default=str(DEFAULT_CKPT))
-    ap.add_argument("--ref-embed", default="", help="v5 音色嵌入（不给就用 6 条参考音）")
+    ap.add_argument("--ref-embed", default="", help="v5 说话人嵌入（N 不给就用 6 条参考音；L 必填）")
+    ap.add_argument("--lora-adapter", default="", help="v5 LoRA 适配器目录（只有 L 组用）")
+    ap.add_argument("--duration-scale", type=float, default=1.0,
+                    help="v5 时长缩放（默认 1.0；L 组用）")
     ap.add_argument("--codec-device", default="cuda", choices=("cuda", "cpu"))
     ap.add_argument("--whisper", default="small")
     ap.add_argument("--ear-python", default=str(EAR_PY))
@@ -1852,13 +2227,17 @@ def main() -> int:
         return run_selftest(args)
     if args.plan_only:
         return run_plan_only(args)
-    if args.render_o or args.render_n:
+    if args.rejudge:
+        return run_rejudge(args)
+    if args.render_o or args.render_n or args.render_l:
         lines = load_lines(Path(args.data))
         rc = 0
         if args.render_o:
             rc |= run_render("O", lines, args)
         if args.render_n:
             rc |= run_render("N", lines, args)
+        if args.render_l:
+            rc |= run_render("L", lines, args)
         return rc
     if args.page:
         return run_page(args)
