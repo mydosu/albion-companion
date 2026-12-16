@@ -154,6 +154,28 @@ def request_kwargs(text, text_tagged, style_caption, seed, cfg, assets):
     return kw
 
 
+def _check_import_root(root):
+    """已经导入了 `irodori_tts` 时，确认它来自 v5 目录；来自别处（v4.1）才报错。
+
+    2026-12-17：`token_count()` 自己会先导入 v5 的这个包 ⇒ 「先数 token、后加载模型」时
+    `sys.modules` 里已经有 `irodori_tts` 了，原来那条「有就报错」会误伤。只有包**不在**
+    v5 目录下（也就是 v4.1 那套）才不允许同进程共用。
+    """
+    mod = sys.modules.get("irodori_tts")
+    where = getattr(mod, "__file__", None) if mod is not None else None
+    if not where:
+        return
+    real_root = os.path.normcase(os.path.abspath(root))
+    real_file = os.path.normcase(os.path.abspath(where))
+    try:
+        inside = os.path.commonpath([real_root, real_file]) == real_root
+    except ValueError:          # 不同盘符等
+        inside = False
+    if not inside:
+        raise RuntimeError("irodori_tts 已经按别的版本导入过（%s）：v5 与 v4.1 包同名，不能同进程共用"
+                           % where)
+
+
 class Engine:
     """常驻 v5 运行时 + 与 v4.1 `_run_infer` 同签名的一步合成。"""
 
@@ -182,6 +204,7 @@ class Engine:
         if root in sys.path:
             sys.path.remove(root)
         sys.path.insert(0, root)
+        _check_import_root(root)       # 已经导入的包必须是 v5 这份（token_count 可能已先导入）
 
     def _meta(self):
         """v5 checkpoint 的 config_json（只读 safetensors 头，不加载模型）。"""
@@ -224,9 +247,7 @@ class Engine:
     def _load(self):
         if self._runtime is not None:
             return self._runtime
-        self._ensure_path()
-        if "irodori_tts" in sys.modules:
-            raise RuntimeError("irodori_tts 已经按别的版本导入过：v5 与 v4.1 包同名，不能同进程共用")
+        self._ensure_path()             # 含「已导入的 irodori_tts 必须是 v5 这份」的检查
         # 分配器少留碎片（整卡 8GB，v5 渲染峰值曾到 7838MB，其中缓存占了大头）；Windows 上
         # 这个开关不支持（torch 会打 warning），所以只在别的平台设。
         if sys.platform != "win32":

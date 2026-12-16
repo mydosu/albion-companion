@@ -179,6 +179,54 @@ class EngineV5RequestTest(unittest.TestCase):
             self.assertEqual(got, {"lora": None, "embed": None, "refs": ["a.wav"]})
 
 
+class EngineV5ImportOrderTest(unittest.TestCase):
+    """「先 token_count、后 _load」不许误报；别的版本的包仍然报错（2026-12-17）。
+
+    `token_count()` 自己会先导入 v5 的 `irodori_tts`，原实现 `_load()` 看到 `sys.modules`
+    里有它就报「已经按别的版本导入过」——先数 token 再加载必炸（生产预热先跑所以碰不到）。
+    """
+
+    def setUp(self):
+        self._old = sys.modules.get("irodori_tts")
+
+    def tearDown(self):
+        if self._old is None:
+            sys.modules.pop("irodori_tts", None)
+        else:
+            sys.modules["irodori_tts"] = self._old
+
+    @staticmethod
+    def _fake_pkg(where_dir):
+        sys.modules["irodori_tts"] = SimpleNamespace(
+            __file__=os.path.join(where_dir, "irodori_tts", "__init__.py"))
+
+    def test_already_imported_from_v5_is_fine(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._fake_pkg(d)
+            eng = E5.Engine(environ={"ALBION_IRODORI_V5": d})
+            root = os.path.abspath(d)
+            try:
+                eng._ensure_path()          # `_load()` 的第一步；先 token 后加载就走这里
+                self.assertEqual(os.path.normcase(sys.path[0]), os.path.normcase(root))
+                self.assertIsNone(E5._check_import_root(root))
+            finally:
+                if root in sys.path:
+                    sys.path.remove(root)
+
+    def test_imported_from_other_version_still_raises(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as other:
+            self._fake_pkg(other)
+            eng = E5.Engine(environ={"ALBION_IRODORI_V5": d})
+            root = os.path.abspath(d)
+            try:
+                with self.assertRaises(RuntimeError) as cm:
+                    eng._ensure_path()
+                self.assertIn("别的版本", str(cm.exception))
+            finally:
+                if root in sys.path:
+                    sys.path.remove(root)
+
+
 class TextTaggedChainTest(unittest.TestCase):
     """9881 → 9885 → 9889 的 text_tagged 透传，以及 v4.1 的字段逐字节不变。"""
 
