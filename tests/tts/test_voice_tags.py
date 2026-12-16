@@ -47,6 +47,10 @@ class SplitAndWhitelistTest(unittest.TestCase):
         self.assertNotIn("<", plain)
         self.assertEqual(tags, [{"tag": "[soft breathy giggle]", "pos": 14, "kind": "sound"}])
 
+    def test_tone_whitelist_size_between_eight_and_ten(self):
+        self.assertGreaterEqual(len(VT.TONE_TAGS), 8)
+        self.assertLessEqual(len(VT.TONE_TAGS), 10)
+
     def test_preserves_fullwidth_and_paren_asides(self):
         ja = "（小声）[calm, composed]内緒ですよ。【旁白】(note)はい。"
         plain, tags = VT.split(ja)
@@ -210,6 +214,28 @@ class PromptAndSwitchOffTest(unittest.TestCase):
             self.assertIn(op, addon)
             self.assertIn(cl, addon)
 
+    def test_prompt_addon_all_tags_in_whitelist_even_when_any_tone_removed(self):
+        import re
+
+        def check_subset(tones):
+            allowed = set(tones) | set(VT.SOUND_TAGS)
+            for op, cl in VT.RANGE_TAGS:
+                allowed.add(op)
+                allowed.add(cl)
+            addon = VT.prompt_addon()
+            found = re.findall(r"\[[^\[\]\n]+\]|<[^<>\n]+>", addon)
+            self.assertTrue(found)
+            for tok in found:
+                self.assertIn(tok, allowed)
+            return addon
+
+        check_subset(VT.TONE_TAGS)
+        for removed in VT.TONE_TAGS:
+            reduced = tuple(t for t in VT.TONE_TAGS if t != removed)
+            with patch.object(VT, "TONE_TAGS", reduced):
+                addon = check_subset(reduced)
+                self.assertNotIn(removed, addon)
+
     def test_default_switch_off_is_byte_identical(self):
         seen_prompts = []
 
@@ -268,6 +294,34 @@ class BridgeEndToEndAndExclusionsTest(unittest.TestCase):
         self.assertEqual(seg["text"], "はい、指揮官。")
         self.assertEqual(seg["text_tagged"], "[calm, composed]はい、指揮官。")
         self.assertEqual(VT.strip_tags(seg["text_tagged"]), seg["text"])
+        self.assertNotIn("voice_tags", seg.get("emotion") or {})
+
+    def test_split_ja_segments_strips_voice_tags_from_emotion_and_drops_empty_emotion(self):
+        # 共享引用：不能原地改坏源 dict 或兄弟子段
+        shared_emo = {"voice_tags": [{"tag": "[calm, composed]", "pos": 0, "kind": "tone"}]}
+        p1 = "あ" * 35 + "。"
+        p2 = "い" * 35 + "。"
+        with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
+            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": shared_emo}])
+        self.assertIn("voice_tags", shared_emo)  # 原 dict 未被原地修改
+        for seg in out:
+            self.assertIn("text_tagged", seg)
+            self.assertNotIn("emotion", seg)     # 去掉 voice_tags 后为空 dict ⇒ 不挂 emotion
+
+    def test_to_japanese_ex_applies_sound_fallback(self):
+        def fake_ask(key, text, model, endpoint=None, prompt=None):
+            return '{"ja":"ふふ、そうですね、指揮官。","arousal":0.3,"phonation":"voiced"}'
+
+        with patch.dict(os.environ, {"TTS_BRAIN_ROUTE": "0", "ALBION_VOICE_TAGS": "1"}):
+            bridge.reset_brain_route()
+            with patch.object(bridge, "TRANSLATE_BACKEND", "codex"), \
+                    patch.object(bridge, "EMOTION_HINT", True), \
+                    patch.object(bridge, "_cc_keys", return_value=["k"]), \
+                    patch.object(bridge, "ask_brain", return_value=""), \
+                    patch.object(bridge, "_ask", side_effect=fake_ask):
+                ja, emo = bridge.to_japanese_ex("呵呵，是呢，指挥官。")
+        self.assertEqual(ja, "ふふ、そうですね、指揮官。")
+        self.assertEqual(emo["voice_tags"], [{"tag": "[soft breathy giggle]", "pos": 0, "kind": "sound"}])
 
     def test_strip_mismatch_drops_text_tagged_and_logs(self):
         buf = io.StringIO()
@@ -332,6 +386,57 @@ class BridgeEndToEndAndExclusionsTest(unittest.TestCase):
                 ja, emo = bridge.to_japanese_ex("好的，指挥官。")
         self.assertEqual(ja, "はい、指揮官。")
         self.assertIsNone(emo)
+
+
+class SoundFallbackTest(unittest.TestCase):
+    def test_adds_giggle_and_sigh_at_start_or_after_punct(self):
+        self.assertEqual(
+            VT.apply_sound_fallback("ふふ、そうですね。", []),
+            [{"tag": "[soft breathy giggle]", "pos": 0, "kind": "sound"}],
+        )
+        self.assertEqual(
+            VT.apply_sound_fallback("はい、うふふ、素敵です。", []),
+            [{"tag": "[soft breathy giggle]", "pos": 2, "kind": "sound"}],
+        )
+        self.assertEqual(
+            VT.apply_sound_fallback("……くすっ、可愛いですね。", []),
+            [{"tag": "[soft breathy giggle]", "pos": 0, "kind": "sound"}],
+        )
+        self.assertEqual(
+            VT.apply_sound_fallback("はぁ……疲れました。", []),
+            [{"tag": "[soft sigh]", "pos": 0, "kind": "sound"}],
+        )
+        self.assertEqual(
+            VT.apply_sound_fallback("ふぅ、やっと終わりました。", []),
+            [{"tag": "[soft sigh]", "pos": 0, "kind": "sound"}],
+        )
+        self.assertEqual(
+            VT.apply_sound_fallback("そうですか。ふう、少し休みましょう。", []),
+            [{"tag": "[soft sigh]", "pos": 5, "kind": "sound"}],
+        )
+
+    def test_skips_when_already_has_sound_or_rhetorical_or_panting_or_midword(self):
+        existing = [{"tag": "[soft breathy giggle]", "pos": 0, "kind": "sound"}]
+        self.assertEqual(VT.apply_sound_fallback("ふふ、そうですね。", existing), existing)
+        # 反问はあ？不补
+        self.assertEqual(VT.apply_sound_fallback("はあ？何言ってるんですか。", []), [])
+        # 连喘はぁ、はぁ不补
+        self.assertEqual(VT.apply_sound_fallback("はぁ、はぁ……大丈夫です。", []), [])
+        self.assertEqual(VT.apply_sound_fallback("はあ、はあ、苦しい。", []), [])
+        # 词中不补
+        self.assertEqual(VT.apply_sound_fallback("ふうせんが飛んでいます。", []), [])
+        # 耳语不做兜底
+        self.assertEqual(VT.apply_sound_fallback("こっそり話しましょう。", []), [])
+
+    def test_respects_max_three_cap_with_tone_priority(self):
+        tags = [
+            {"tag": "[calm, composed]", "pos": 0, "kind": "tone"},
+            {"tag": "[wistful, breathy]", "pos": 5, "kind": "tone"},
+            {"tag": "[cheerful, excited]", "pos": 10, "kind": "tone"},
+        ]
+        out = VT.apply_sound_fallback("はぁ、大変です。", tags)
+        self.assertEqual(len(out), 3)
+        self.assertTrue(all(t["kind"] == "tone" for t in out))
 
 
 if __name__ == "__main__":

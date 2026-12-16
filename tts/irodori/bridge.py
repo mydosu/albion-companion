@@ -306,6 +306,7 @@ def to_japanese_ex(text: str, context: str = ""):
             if tags_on and ja:
                 ja, vtags = voice_tags.split(ja)
                 ja = ja.strip()
+                vtags = voice_tags.apply_sound_fallback(ja, vtags)
             if ja and _complete(t, ja):
                 # 中文原文里的明示线索由**我们自己的规则**抽（确定性、不依赖模型回抄），
                 # 它们在日语译文里已经看不到了（`（小声）` 会被译成日语、emoji 会被丢掉）。

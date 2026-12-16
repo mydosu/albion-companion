@@ -2,10 +2,11 @@
 """Irodori v5 句内语音标签（纯函数、不依赖网络，开关 ALBION_VOICE_TAGS 默认关）。
 
 设计要点：
-  * 白名单只在本模块维护一处，提示词里的标签列表也从它动态生成；
+  * 白名单只在本模块维护一处，提示词里的标签列表与示例也从它动态生成；
   * 拆分后标签位置用「前面有几个念得出的字（`is_spoken_char`，与 bridge_v2._ja_spoken_len 同口径）」
     记录，标点、空白、emoji 不计数，避免后续改标点/删 emoji/长段切分后下标漂移；
   * `join` 按说话字数插回时把标签放在所管字之前，跳过前句结尾标点与空白，不插进前句句号前；
+  * `apply_sound_fallback` 为句首/标点后的笑声、叹气补上白名单声音标签（反问、连喘不补）；
   * 每段最多 3 个标签（语气优先、靠前优先，`<whisper>` 一对算 1 个）。
 """
 import os
@@ -14,11 +15,19 @@ import re
 VOICE_TAGS_ENV = "ALBION_VOICE_TAGS"
 MAX_TAGS_PER_SEGMENT = 3
 
-# 白名单：只能在此处增减，提示词列表与校验共用。
+# 白名单：只能在此处增减，提示词列表、示例与校验共用。
+# 语气措辞均来自 irodori-tts/references/tags.md，优先选用 albion_v5_labels.json 中出现过的标注。
 TONE_TAGS = (
     "[calm, composed]",
     "[cheerful, excited]",
     "[tearful, trembling]",
+    "[gentle, breathy]",
+    "[shy, hesitant]",
+    "[wistful, breathy]",
+    "[concerned, urgent]",
+    "[pouting, sulky]",
+    "[playful, teasing]",
+    "[sleepy, breathy]",
 )
 SOUND_TAGS = (
     "[soft inhalation]",
@@ -29,11 +38,6 @@ RANGE_TAGS = (
     ("<whisper>", "</whisper>"),
 )
 
-_TONE_SET = frozenset(TONE_TAGS)
-_SOUND_SET = frozenset(SOUND_TAGS)
-_RANGE_OPEN = {op: cl for op, cl in RANGE_TAGS}
-_RANGE_CLOSE = {cl: op for op, cl in RANGE_TAGS}
-
 # 仅匹配半角 [...] 与 <...> 标签；全角括号心声（…）/【…】与半角 (...) 不归本模块管。
 _TAG_TOKEN_RE = re.compile(r"\[[^\[\]\n]*\]|<[^<>\n]*>")
 
@@ -41,6 +45,12 @@ _TAG_TOKEN_RE = re.compile(r"\[[^\[\]\n]*\]|<[^<>\n]*>")
 _TRAIL_PUNCT = frozenset("。．.！？!?、，,;；:：」』）)】〕》〉\"'”’")
 # 停顿连接符：若紧跟在前一个念得出的字后面（前面还没遇到句末/逗号标点），也视为前句尾巴。
 _PAUSE_PUNCT = frozenset("…—〜~・")
+
+# 笑声 / 叹气兜底触发词（句首或非念得出字符后；反问はあ？与连喘はぁ、はぁ排除）
+_SPOKEN_BOUNDARY = r"ぁ-んァ-ヶ一-鿿A-Za-z0-9"
+_LAUGH_RE = re.compile(rf"(?:うふふ|ふふ+っ?|くすっ)(?=$|[^{_SPOKEN_BOUNDARY}]|と)")
+_SIGH_RE = re.compile(rf"(?:はぁ|はあ|ふぅ|ふう)(?=$|[^{_SPOKEN_BOUNDARY}])")
+_SIGH_TAIL_RE = re.compile(r"(?:^|[^{sb}])(?:はぁ|はあ|ふぅ|ふう)$".format(sb=_SPOKEN_BOUNDARY))
 
 
 def voice_tags_on() -> bool:
@@ -51,22 +61,87 @@ def voice_tags_on() -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _pick_tag(preferred: str, pool: tuple) -> str:
+    if preferred in pool:
+        return preferred
+    return pool[0] if pool else ""
+
+
 def prompt_addon() -> str:
-    """生成追加在 EMOTION_PROMPT 之后的句内标签说明，标签列表从白名单生成。"""
+    """生成追加在 EMOTION_PROMPT 之后的句内标签说明，所有标签与示例均动态来自当前白名单。"""
     tones = "、".join(TONE_TAGS)
     sounds = "、".join(SOUND_TAGS)
     ranges = "、".join(f"{op}…{cl}" for op, cl in RANGE_TAGS)
+
+    giggle_tag = "[soft breathy giggle]" if "[soft breathy giggle]" in SOUND_TAGS else _pick_tag("", SOUND_TAGS)
+    sigh_tag = "[soft sigh]" if "[soft sigh]" in SOUND_TAGS else _pick_tag("", SOUND_TAGS)
+    wistful_tag = "[wistful, breathy]" if "[wistful, breathy]" in TONE_TAGS else ""
+    tearful_tag = "[tearful, trembling]" if "[tearful, trembling]" in TONE_TAGS else ""
+    calm_tag = "[calm, composed]" if "[calm, composed]" in TONE_TAGS else ""
+    whisper_pair = RANGE_TAGS[0] if RANGE_TAGS else ("", "")
+
+    sound_rule = "  - 译文里有「ふふ」「はぁ」「ふぅ」这类笑声、叹气：紧挨在前面写对应的声音标签，拟声词照样保留"
+    sound_inline = []
+    if giggle_tag:
+        sound_inline.append(f"{giggle_tag}ふふ")
+    if sigh_tag:
+        sound_inline.append(f"{sigh_tag}ふぅ")
+    if sound_inline:
+        sound_rule += "（例如 " + "、".join(sound_inline) + "，两样连用最稳）。\n"
+    else:
+        sound_rule += "。\n"
+
+    whisper_rule = ""
+    if whisper_pair[0] and whisper_pair[1]:
+        whisper_rule = (
+            f"  - 说悄悄话、怕吵醒别人、让对方别出声：用 {whisper_pair[0]} 和 {whisper_pair[1]} 包住整句"
+            "（如果句里有语气标签，放在里面）。\n"
+        )
+
+    cry_rule = "  - "
+    if tearful_tag:
+        cry_rule += f"哭腔标签 {tearful_tag} 只给真的在哭、含泪、声音发抖的内容；"
+    else:
+        cry_rule += "哭腔只给真的在哭、含泪、声音发抖的内容；"
+    sad_alts = [x for x in (wistful_tag, sigh_tag) if x]
+    if sad_alts:
+        cry_rule += "一般的难过、寂寞用 " + " 或 ".join(sad_alts) + "，不要误标哭腔。\n"
+    else:
+        cry_rule += "一般的难过、寂寞不要误标哭腔。\n"
+
+    # 示例 1 动态拼装，绝不写死已从白名单拿掉的标签
+    if calm_tag and tearful_tag:
+        ex1_ja = f"{calm_tag}大丈夫です。{tearful_tag}声が、震えてしまって……。"
+        ex1_emo = '"arousal":0.45,"intensity":0.6,"valence":-0.5,"phonation":"soft"'
+    elif calm_tag and wistful_tag:
+        ex1_ja = f"{calm_tag}大丈夫です。{wistful_tag}少しだけ、寂しいですね。"
+        ex1_emo = '"arousal":0.3,"intensity":0.4,"valence":-0.3,"phonation":"soft"'
+    elif len(TONE_TAGS) >= 2:
+        ex1_ja = f"{TONE_TAGS[0]}大丈夫です。{TONE_TAGS[1]}本当は、少し驚きました。"
+        ex1_emo = '"arousal":0.45,"intensity":0.5,"valence":0.0,"phonation":"voiced"'
+    elif len(TONE_TAGS) == 1:
+        ex1_ja = f"{TONE_TAGS[0]}本当は、少し驚きました。"
+        ex1_emo = '"arousal":0.45,"intensity":0.5,"valence":0.0,"phonation":"voiced"'
+    else:
+        ex1_ja = "大丈夫です。本当は、少し驚きました。"
+        ex1_emo = '"arousal":0.3,"intensity":0.4,"valence":0.0,"phonation":"voiced"'
+
     return (
         "\n· 句内语音标签（直接写进 JSON 的 ja 字段译文里，不要另开带标签的字段）：\n"
-        "  - 标签只能从下面列表原样抄，白名单外的一律不写：\n"
+        "  - 标签只能从下面列表原样抄，绝不自己编造：\n"
         f"    语气：{tones}\n"
         f"    声音：{sounds}\n"
         f"    范围：{ranges}\n"
-        "  - 写在语气**真的变化**的地方，一句里前后语气不同就写两个；"
-        "大多数平常句子一个都不用写；拿不准就不写。\n"
-        "  - 标签不算译文，不能因此漏译、合并或改写正文。\n"
-        '  - 示例 1（句子中途转哭腔）：{"ja":"[calm, composed]大丈夫です。[tearful, trembling]本当は、寂しかったです。","arousal":0.45,"intensity":0.6,"valence":-0.4,"phonation":"soft"}\n'
-        '  - 示例 2（没有标签的平常句）：{"ja":"お茶をお入れしましたよ、指揮官。","arousal":0.25,"intensity":0.3,"valence":0.2,"phonation":"voiced"}'
+        "  - 平静陈述、交代日常事情、或普通的日常叮嘱与礼貌关心（如问候、汇报、提醒）："
+        "一个标签都不用写（不要写平静或温柔类标签；只有明确在安抚、心疼或显露明显温柔情绪时才用温柔类标签）。\n"
+        "  - 台词真带情绪（高兴、温柔、害羞、难过、担心、闹别扭、调侃、犯困等）：句首写一个语气标签；后半句情绪明显变了，再在变化处写第二个。\n"
+        + sound_rule
+        + whisper_rule
+        + cry_rule
+        + "  - 标签不影响其它 JSON 字段：arousal、intensity、valence、phonation 仍按整句真实说话方式如实判断（例如悄悄话句子 phonation 仍填 whispered）。\n"
+        + "  - 标签不算译文，不能因此漏译、合并或改写正文。\n"
+        + f'  - 示例 1（有情绪/变化）：{{"ja":"{ex1_ja}",{ex1_emo}}}\n'
+        + '  - 示例 2（平静日常，不加标签）：{"ja":"お茶をお入れしましたよ、指揮官。","arousal":0.25,"intensity":0.3,"valence":0.2,"phonation":"voiced"}'
     )
 
 
@@ -87,9 +162,14 @@ def split(ja: str) -> tuple[str, list[dict]]:
     """
     if not ja:
         return "", []
+    tone_set = frozenset(TONE_TAGS)
+    sound_set = frozenset(SOUND_TAGS)
+    range_open = {op: cl for op, cl in RANGE_TAGS}
+    range_close = {cl: op for op, cl in RANGE_TAGS}
+
     plain_parts = []
     tags = []
-    range_stacks: dict[str, list[tuple[int, int]]] = {op: [] for op in _RANGE_OPEN}
+    range_stacks: dict[str, list[tuple[int, int]]] = {op: [] for op in range_open}
     spoken_count = 0
     last = 0
 
@@ -100,15 +180,15 @@ def split(ja: str) -> tuple[str, list[dict]]:
             spoken_count += spoken_len(chunk)
         tok = m.group(0)
         last = m.end()
-        if tok in _TONE_SET:
+        if tok in tone_set:
             tags.append({"tag": tok, "pos": spoken_count, "kind": "tone"})
-        elif tok in _SOUND_SET:
+        elif tok in sound_set:
             tags.append({"tag": tok, "pos": spoken_count, "kind": "sound"})
-        elif tok in _RANGE_OPEN:
+        elif tok in range_open:
             range_stacks[tok].append((len(tags), spoken_count))
             tags.append(None)
-        elif tok in _RANGE_CLOSE:
-            op = _RANGE_CLOSE[tok]
+        elif tok in range_close:
+            op = range_close[tok]
             stack = range_stacks[op]
             if stack:
                 slot_idx, start_pos = stack.pop()
@@ -148,6 +228,78 @@ def cap_tags(tags, limit: int = MAX_TAGS_PER_SEGMENT) -> list[dict]:
     return [dict(item[1]) for item in picked]
 
 
+def apply_sound_fallback(plain: str, tags) -> list[dict]:
+    """句首或标点后出现笑声/叹气拟声而紧挨着无声音标签时，补上对应白名单标签。
+
+    规则：
+      * 笑声 `ふふ/うふふ/くすっ` → `[soft breathy giggle]`（需在 SOUND_TAGS 中）
+      * 叹气 `はぁ/はあ/ふぅ/ふう` → `[soft sigh]`（需在 SOUND_TAGS 中）
+      * `はあ？` 这类反问不补；`はぁ、はぁ` 这类连喘不补；耳语不做兜底。
+      * 结果仍受 MAX_TAGS_PER_SEGMENT 上限约束（语气优先、靠前优先）。
+    """
+    out = [dict(t) for t in (tags or [])]
+    if not plain:
+        return cap_tags(out)
+    sound_set = frozenset(SOUND_TAGS)
+    giggle_tag = "[soft breathy giggle]" if "[soft breathy giggle]" in sound_set else ""
+    sigh_tag = "[soft sigh]" if "[soft sigh]" in sound_set else ""
+    if not giggle_tag and not sigh_tag:
+        return cap_tags(out)
+
+    sound_positions = {int(t.get("pos", -1)) for t in out if t.get("kind") == "sound"}
+    added = []
+
+    if giggle_tag:
+        for m in _LAUGH_RE.finditer(plain):
+            start = m.start()
+            if start > 0 and is_spoken_char(plain[start - 1]):
+                continue
+            pos = spoken_len(plain[:start])
+            if pos in sound_positions:
+                continue
+            sound_positions.add(pos)
+            added.append({"tag": giggle_tag, "pos": pos, "kind": "sound"})
+
+    if sigh_tag:
+        for m in _SIGH_RE.finditer(plain):
+            start, end = m.start(), m.end()
+            if start > 0 and is_spoken_char(plain[start - 1]):
+                continue
+            # 检查紧跟的标点：含问号（はあ？/はぁ？）属于反问，不补
+            j = end
+            has_q = False
+            while j < len(plain) and not is_spoken_char(plain[j]):
+                if plain[j] in ("？", "?"):
+                    has_q = True
+                j += 1
+            if has_q:
+                continue
+            # 检查前后是否连着又一个叹气拟声词（はぁ、はぁ / はあ、はあ 等连喘），均不补
+            if j < len(plain) and _SIGH_RE.match(plain[j:]):
+                continue
+            k = start - 1
+            while k >= 0 and not is_spoken_char(plain[k]):
+                k -= 1
+            if k >= 0 and _SIGH_TAIL_RE.search(plain[: k + 1]):
+                continue
+            pos = spoken_len(plain[:start])
+            if pos in sound_positions:
+                continue
+            sound_positions.add(pos)
+            added.append({"tag": sigh_tag, "pos": pos, "kind": "sound"})
+
+    if not added:
+        return cap_tags(out)
+
+    # 合并并按 pos 排序；同一 pos 处把补上的声音标签放在已有标签之后（紧挨拟声词前面）
+    merged = [(int(t.get("pos", 0)), 0, i, t) for i, t in enumerate(out)]
+    base_i = len(out)
+    for j, t in enumerate(added):
+        merged.append((int(t["pos"]), 1, base_i + j, t))
+    merged.sort(key=lambda item: (item[0], item[1], item[2]))
+    return cap_tags([item[3] for item in merged])
+
+
 def _pos_to_index(text: str, spoken_indices: list[int], pos: int) -> int:
     """把说话字计数 `pos` 映射到 `text` 的字符插入下标。"""
     total = len(spoken_indices)
@@ -183,6 +335,7 @@ def join(text: str, tags) -> str:
     capped = cap_tags(tags)
     if not capped:
         return text
+    range_open = {op: cl for op, cl in RANGE_TAGS}
     spoken_indices = [i for i, ch in enumerate(text) if is_spoken_char(ch)]
     total = len(spoken_indices)
     events = []
@@ -193,7 +346,7 @@ def join(text: str, tags) -> str:
         idx = _pos_to_index(text, spoken_indices, pos)
         if kind == "range":
             op = t.get("tag", "")
-            cl = _RANGE_OPEN.get(op, "")
+            cl = range_open.get(op, "")
             if not cl:
                 continue
             end = max(pos, min(int(t.get("end", pos)), total))

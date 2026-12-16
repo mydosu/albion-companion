@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
-"""真实翻译小测探针（只跑一次，20 句 × 开关各一 = 40 次串行调用）。
+"""真实翻译小测探针。
+
+支持两种模式：
+  * `round1`：20 句 × 开关各 1 次（40 次）
+  * `round2`：只跑「开」，34 句 × 2 轮 = 68 次串行，按可接受标签集合验收。
 
 从主仓库 `config/local.env` 加载生产配置（不打印任何凭据），直接进程内调用工作树中的
-`bridge.to_japanese_ex`，记录 JSON 解析率、`_complete` 通过率、耗时及标签质量。
-结果写入主仓库 `tests/output/voice-tags-20261216/REPORT.md`。
+`bridge.to_japanese_ex`。
 """
 import argparse
 import json
@@ -17,7 +20,7 @@ import time
 WORKTREE_ROOT = pathlib.Path(__file__).resolve().parents[3]
 MAIN_REPO_ROOT = pathlib.Path(r"D:\AI\Wife")
 DEFAULT_CASES = WORKTREE_ROOT / "tests" / "tts" / "data" / "voice_tags_cases.json"
-DEFAULT_OUT_DIR = MAIN_REPO_ROOT / "tests" / "output" / "voice-tags-20261216"
+DEFAULT_OUT_DIR = MAIN_REPO_ROOT / "tests" / "output" / "voice-tags-20261216" / "round2"
 
 
 def _load_env_file(path: pathlib.Path) -> None:
@@ -34,16 +37,16 @@ def _load_env_file(path: pathlib.Path) -> None:
             os.environ.setdefault(k, v)
 
 
-def _dropped_tokens(raw_ja: str, kept_tags: list[dict]) -> list[str]:
-    """找出模型在 ja 里写了但被 voice_tags.split 丢掉的标签 token。"""
+def _dropped_tokens(raw_ja: str, kept_tags: list[dict], orig_split_fn) -> list[str]:
+    """找出模型在 ja 里写了但被 voice_tags.split 丢掉的标签 token（不含兜底补的）。"""
     if not raw_ja:
         return []
     tokens = re.findall(r"\[[^\[\]\n]*\]|<[^<>\n]*>", raw_ja)
     if not tokens:
         return []
-    # 统计保留下来的 token 出现次数（range 标签有开闭一对）
+    _, raw_kept = orig_split_fn(raw_ja)
     kept_counts: dict[str, int] = {}
-    for t in kept_tags or []:
+    for t in raw_kept:
         tok = t.get("tag", "")
         kept_counts[tok] = kept_counts.get(tok, 0) + 1
         if t.get("kind") == "range":
@@ -59,29 +62,37 @@ def _dropped_tokens(raw_ja: str, kept_tags: list[dict]) -> list[str]:
     return dropped
 
 
-def _category_expected_ok(category: str, tags: list[dict]) -> tuple[bool, str]:
-    """按类别自动初判标签是否合理（供汇总，最终报告还会逐条人工复核）。"""
+def _judge_case(item: dict, tags: list[dict]) -> tuple[bool, bool, str]:
+    """按题面可接受标签集合判题，返回 `(ok, false_cry, note)`。"""
+    cat = item["category"]
+    acceptable = item.get("acceptable_tags") or []
+    allow_cry = bool(item.get("allow_cry", False))
+    require_turn = bool(item.get("require_turn", False))
     tag_names = [t["tag"] for t in (tags or [])]
-    if category == "plain":
+    false_cry = (not allow_cry) and ("[tearful, trembling]" in tag_names)
+
+    if cat == "plain":
         ok = len(tag_names) == 0
-        return ok, "无标签" if ok else f"平常句误加: {','.join(tag_names)}"
-    if category == "happy":
-        ok = "[cheerful, excited]" in tag_names
-        return ok, "命中 cheerful" if ok else f"缺少 cheerful ({','.join(tag_names) or '无'})"
-    if category == "turn_sad":
-        has_tearful = "[tearful, trembling]" in tag_names
-        has_turn = has_tearful and any(t["pos"] > 0 for t in tags if t["tag"] == "[tearful, trembling]")
-        return has_turn, "中途转 tearful" if has_turn else f"未在中途转 tearful ({tags})"
-    if category == "whisper":
-        ok = "<whisper>" in tag_names
-        return ok, "命中 <whisper>" if ok else f"缺少 <whisper> ({','.join(tag_names) or '无'})"
-    if category == "sigh_or_laugh":
-        ok = any(x in tag_names for x in ("[soft sigh]", "[soft inhalation]", "[soft breathy giggle]"))
-        return ok, "命中声音标签" if ok else f"缺少 sigh/giggle ({','.join(tag_names) or '无'})"
-    return False, "未知类别"
+        note = "无标签" if ok else f"平常句误加: {','.join(tag_names)}"
+        return ok, false_cry, note
+
+    if false_cry:
+        return False, True, f"无哭内容却标哭腔 ({','.join(tag_names)})"
+
+    matched = [t for t in (tags or []) if t["tag"] in acceptable]
+    if not matched:
+        return False, False, f"未命中可接受标签 {acceptable}，实际: {tag_names or '无'}"
+
+    if require_turn:
+        has_turn = any(t["tag"] == "[tearful, trembling]" and t["pos"] > 0 for t in matched)
+        if not has_turn:
+            return False, False, f"哭腔未在中途出现 (pos=0): {tags}"
+
+    return True, False, f"命中 {','.join(t['tag'] for t in matched)}"
 
 
-def run_probe(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathlib.Path) -> None:
+def run_round2(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathlib.Path,
+               rounds: int = 2, prefix: str = "pass1") -> dict:
     _load_env_file(env_file)
     sys.path.insert(0, str(WORKTREE_ROOT / "tts" / "irodori"))
 
@@ -129,16 +140,16 @@ def run_probe(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathlib
     bridge._complete = spy_complete
     voice_tags.split = spy_split
 
-    rows = []
+    runs = []
     try:
-        for item in cases:
-            cid = item["id"]
-            cat = item["category"]
-            zh = item["zh"]
-            pair = {"id": cid, "category": cat, "zh": zh}
-            for flag in ("0", "1"):
+        os.environ["ALBION_VOICE_TAGS"] = "1"
+        for r_idx in range(1, rounds + 1):
+            print(f"--- Round {r_idx}/{rounds} ({len(cases)} cases) ---", flush=True)
+            for item in cases:
+                cid = item["id"]
+                cat = item["category"]
+                zh = item["zh"]
                 probe_state.clear()
-                os.environ["ALBION_VOICE_TAGS"] = flag
                 t0 = time.perf_counter()
                 ja, emo = bridge.to_japanese_ex(zh)
                 elapsed = time.perf_counter() - t0
@@ -148,104 +159,150 @@ def run_probe(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathlib
                 s_calls = probe_state.get("split_calls", [])
 
                 json_ok = bool(p_calls and p_calls[0]["json_parsed"])
-                ja_ok = bool(p_calls and p_calls[0]["ja_extracted"])
-                # _complete 可能在主路被调一次；若退回老路径会再调一次，这里记主路第一次的结果
                 complete_ok = bool(c_calls[0]) if c_calls else False
-
                 raw_ja = s_calls[0]["raw_ja"] if s_calls else (p_calls[0]["raw_ja_after_parse"] if p_calls else "")
                 vtags = (emo or {}).get("voice_tags", []) if isinstance(emo, dict) else []
-                dropped = _dropped_tokens(raw_ja, vtags) if flag == "1" else []
-                tagged_ja = voice_tags.join(ja, vtags) if (flag == "1" and vtags) else ja
+                dropped = _dropped_tokens(raw_ja, vtags, orig_split)
+                tagged_ja = voice_tags.join(ja, vtags) if vtags else ja
                 strip_ok = (orig_split(tagged_ja)[0] == ja) if ja else False
+                ok, false_cry, note = _judge_case(item, vtags)
 
-                pair["off" if flag == "0" else "on"] = {
+                rec = {
+                    "round": r_idx,
+                    "id": cid,
+                    "category": cat,
+                    "is_new": bool(item.get("is_new")),
+                    "zh": zh,
                     "elapsed_s": round(elapsed, 3),
                     "json_ok": json_ok,
-                    "ja_extracted": ja_ok,
                     "complete_ok": complete_ok,
-                    "fallback": emo is None and bool(ja),
+                    "strip_ok": strip_ok,
                     "plain_ja": ja,
                     "raw_ja": raw_ja,
                     "tagged_ja": tagged_ja,
                     "tags": vtags,
                     "dropped_tags": dropped,
-                    "strip_ok": strip_ok,
                     "emo": {k: v for k, v in (emo or {}).items() if k != "voice_tags"} if isinstance(emo, dict) else None,
+                    "ok": ok,
+                    "false_cry": false_cry,
+                    "note": note,
                 }
-            ok_flag, note = _category_expected_ok(cat, pair["on"]["tags"])
-            pair["auto_ok"] = ok_flag
-            pair["auto_note"] = note
-            rows.append(pair)
-            print(
-                f"[{cid:02d}/{len(cases)}] {cat:13s} off={pair['off']['elapsed_s']:.2f}s "
-                f"on={pair['on']['elapsed_s']:.2f}s tags={len(pair['on']['tags'])} "
-                f"dropped={pair['on']['dropped_tags']} note={note}",
-                flush=True,
-            )
+                runs.append(rec)
+                print(
+                    f"[R{r_idx} {cid:02d}/{len(cases)}] {cat:11s} {'NEW' if item.get('is_new') else 'OLD'} "
+                    f"{elapsed:5.2f}s ok={ok} tags={[t['tag'] for t in vtags]} note={note}",
+                    flush=True,
+                )
     finally:
         bridge._parse_emotion_json = orig_parse
         bridge._complete = orig_complete
         voice_tags.split = orig_split
 
+    plain_runs = [r for r in runs if r["category"] == "plain"]
+    emo_runs = [r for r in runs if r["category"] != "plain"]
+    new_emo_runs = [r for r in emo_runs if r["is_new"]]
+    plain_mistag = sum(1 for r in plain_runs if not r["ok"])
+    emo_ok = sum(1 for r in emo_runs if r["ok"])
+    new_emo_ok = sum(1 for r in new_emo_runs if r["ok"])
+    false_cry_cnt = sum(1 for r in runs if r["false_cry"])
+    json_ok_cnt = sum(1 for r in runs if r["json_ok"])
+    comp_ok_cnt = sum(1 for r in runs if r["complete_ok"])
+    strip_ok_cnt = sum(1 for r in runs if r["strip_ok"])
+    times = [r["elapsed_s"] for r in runs]
+    all_dropped = [(r["round"], r["id"], tok) for r in runs for tok in r["dropped_tags"]]
+
+    passed_all = (
+        plain_mistag <= 1
+        and emo_ok >= 32
+        and new_emo_ok >= 12
+        and false_cry_cnt == 0
+        and json_ok_cnt == len(runs)
+        and comp_ok_cnt == len(runs)
+        and strip_ok_cnt == len(runs)
+    )
+
+    summary = {
+        "prefix": prefix,
+        "total_calls": len(runs),
+        "json_ok": json_ok_cnt,
+        "complete_ok": comp_ok_cnt,
+        "strip_ok": strip_ok_cnt,
+        "plain_mistag": plain_mistag,
+        "plain_total": len(plain_runs),
+        "emo_ok": emo_ok,
+        "emo_total": len(emo_runs),
+        "new_emo_ok": new_emo_ok,
+        "new_emo_total": len(new_emo_runs),
+        "false_cry": false_cry_cnt,
+        "median_s": round(statistics.median(times), 3),
+        "max_s": round(max(times), 3),
+        "dropped_tags": all_dropped,
+        "passed_all": passed_all,
+    }
+
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "results.json").write_text(
-        json.dumps({"route": {"provider": route.get("provider"), "model": route.get("model")}, "rows": rows},
-                   ensure_ascii=False, indent=2),
+    (out_dir / f"{prefix}_results.json").write_text(
+        json.dumps({"summary": summary, "runs": runs}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
-    off_times = [r["off"]["elapsed_s"] for r in rows]
-    on_times = [r["on"]["elapsed_s"] for r in rows]
-    off_json_ok = sum(1 for r in rows if r["off"]["json_ok"])
-    on_json_ok = sum(1 for r in rows if r["on"]["json_ok"])
-    off_comp_ok = sum(1 for r in rows if r["off"]["complete_ok"])
-    on_comp_ok = sum(1 for r in rows if r["on"]["complete_ok"])
-
-    plain_rows = [r for r in rows if r["category"] == "plain"]
-    plain_mistagged = sum(1 for r in plain_rows if r["on"]["tags"])
-    tagged_target_rows = [r for r in rows if r["category"] != "plain"]
-    target_ok = sum(1 for r in tagged_target_rows if r["auto_ok"])
-    all_dropped = [(r["id"], tok) for r in rows for tok in r["on"]["dropped_tags"]]
-
     lines = [
-        "# 句内语音标签（ALBION_VOICE_TAGS）真实翻译小测报告",
+        f"# 句内语音标签 Round 2 考题报告（{prefix}）",
         "",
         f"- 运行时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"- 首腿路由：`provider={route.get('provider')}`、`model={route.get('model')}`、串行退路=`{bridge.MAGPIE_FALLBACK_MODEL}`",
-        f"- 样本数：{len(rows)} 句 × 开关各 1 次 = {len(rows) * 2} 次串行调用",
+        f"- 样本：{len(cases)} 句 × {rounds} 轮 = {len(runs)} 次（仅 `ALBION_VOICE_TAGS=1`）",
+        f"- 整体是否过验收线：**{'通过' if passed_all else '未通过'}**",
         "",
-        "## 汇总指标",
+        "## 验收线对照",
         "",
-        "| 指标 | 关（ALBION_VOICE_TAGS=0） | 开（ALBION_VOICE_TAGS=1） |",
-        "|---|---|---|",
-        f"| JSON 解析成功率 | {off_json_ok}/{len(rows)} ({off_json_ok / len(rows) * 100:.1f}%) | {on_json_ok}/{len(rows)} ({on_json_ok / len(rows) * 100:.1f}%) |",
-        f"| `_complete` 通过率 | {off_comp_ok}/{len(rows)} ({off_comp_ok / len(rows) * 100:.1f}%) | {on_comp_ok}/{len(rows)} ({on_comp_ok / len(rows) * 100:.1f}%) |",
-        f"| 耗时中位数（秒） | {statistics.median(off_times):.2f}s | {statistics.median(on_times):.2f}s |",
-        f"| 耗时最大值（秒） | {max(off_times):.2f}s | {max(on_times):.2f}s |",
+        "| 验收项 | 指标 | 验收线 | 达标 |",
+        "|---|---|---|---|",
+        f"| 平常句误加 | {plain_mistag}/{len(plain_runs)} | ≤ 1 | {'✅' if plain_mistag <= 1 else '❌'} |",
+        f"| 有情绪句加对 | {emo_ok}/{len(emo_runs)} | ≥ 32 | {'✅' if emo_ok >= 32 else '❌'} |",
+        f"| 新题情绪句加对 | {new_emo_ok}/{len(new_emo_runs)} | ≥ 12 | {'✅' if new_emo_ok >= 12 else '❌'} |",
+        f"| 无哭内容标哭腔 | {false_cry_cnt} | 0 | {'✅' if false_cry_cnt == 0 else '❌'} |",
+        f"| JSON 解析 | {json_ok_cnt}/{len(runs)} | 全过 | {'✅' if json_ok_cnt == len(runs) else '❌'} |",
+        f"| `_complete` | {comp_ok_cnt}/{len(runs)} | 全过 | {'✅' if comp_ok_cnt == len(runs) else '❌'} |",
+        f"| 剥标签逐字相等 | {strip_ok_cnt}/{len(runs)} | 全过 | {'✅' if strip_ok_cnt == len(runs) else '❌'} |",
         "",
-        f"- 平常句里被误加标签的条数：{plain_mistagged}/{len(plain_rows)}",
-        f"- 该加的句子加对的条数（规则初判）：{target_ok}/{len(tagged_target_rows)}",
+        f"- 耗时中位数 / 最大值：{summary['median_s']:.2f}s / {summary['max_s']:.2f}s",
         f"- 被丢弃的非法标签（共 {len(all_dropped)} 个）：" + (
-            "、".join(f"#{cid}:{tok}" for cid, tok in all_dropped) if all_dropped else "无"
+            "、".join(f"R{r}#{i}:{tok}" for r, i, tok in all_dropped) if all_dropped else "无"
         ),
         "",
-        "## 逐句明细",
+        "## 判错条目明细",
         "",
-        "| # | 类别 | 中文 | 关时译文 | 开时带标签译文 | 丢弃标签 / 初判 |",
-        "|---|---|---|---|---|---|",
+        "| 轮次 | # | 类别 | 新题 | 中文 | 带标签译文 | 错因 |",
+        "|---|---|---|---|---|---|---|",
     ]
-    for r in rows:
-        off_txt = " ".join(r["off"]["plain_ja"].splitlines()).replace("|", "\\|")
-        on_txt = " ".join(r["on"]["tagged_ja"].splitlines()).replace("|", "\\|")
-        zh_txt = " ".join(r["zh"].splitlines()).replace("|", "\\|")
-        note = r["auto_note"]
-        if r["on"]["dropped_tags"]:
-            note += "；丢弃: " + ",".join(r["on"]["dropped_tags"])
-        lines.append(f"| {r['id']} | {r['category']} | {zh_txt} | {off_txt} | {on_txt} | {note} |")
+    for r in runs:
+        if not r["ok"]:
+            zh_s = " ".join(r["zh"].splitlines()).replace("|", "\\|")
+            tg_s = " ".join(r["tagged_ja"].splitlines()).replace("|", "\\|")
+            lines.append(f"| R{r['round']} | {r['id']} | {r['category']} | {'是' if r['is_new'] else '否'} | {zh_s} | {tg_s} | {r['note']} |")
 
+    lines.extend([
+        "",
+        "## 全部 68 次明细",
+        "",
+        "| 轮次 | # | 类别 | 新题 | 中文 | 带标签译文 | phonation | 判定 |",
+        "|---|---|---|---|---|---|---|---|",
+    ])
+    for r in runs:
+        zh_s = " ".join(r["zh"].splitlines()).replace("|", "\\|")
+        tg_s = " ".join(r["tagged_ja"].splitlines()).replace("|", "\\|")
+        ph = (r["emo"] or {}).get("phonation", "-")
+        lines.append(
+            f"| R{r['round']} | {r['id']} | {r['category']} | {'是' if r['is_new'] else '否'} | "
+            f"{zh_s} | {tg_s} | {ph} | {'✅' if r['ok'] else '❌'} {r['note']} |"
+        )
     lines.append("")
+    report_path = out_dir / f"{prefix}_REPORT.md"
+    report_path.write_text("\n".join(lines), encoding="utf-8")
     (out_dir / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
-    print("wrote report:", out_dir / "REPORT.md", flush=True)
+    print("wrote report:", report_path, flush=True)
+    return summary
 
 
 def main():
@@ -253,8 +310,11 @@ def main():
     ap.add_argument("--cases", type=pathlib.Path, default=DEFAULT_CASES)
     ap.add_argument("--out-dir", type=pathlib.Path, default=DEFAULT_OUT_DIR)
     ap.add_argument("--env-file", type=pathlib.Path, default=MAIN_REPO_ROOT / "config" / "local.env")
+    ap.add_argument("--rounds", type=int, default=2)
+    ap.add_argument("--prefix", default="pass1")
     args = ap.parse_args()
-    run_probe(args.cases, args.out_dir, args.env_file)
+    summary = run_round2(args.cases, args.out_dir, args.env_file, rounds=args.rounds, prefix=args.prefix)
+    print("SUMMARY:", json.dumps(summary, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

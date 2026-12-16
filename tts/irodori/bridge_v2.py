@@ -621,23 +621,29 @@ def _split_ja_segments(segs, limit=JA_SEG_MAX):
     for seg in segs:
         text = seg.get("text") or ""
         emo = seg.get("emotion")
-        vtags = (emo.get("voice_tags")
-                 if tags_on and isinstance(emo, dict) and not seg.get("intimate")
-                 else None)
-        if _ja_spoken_len(text) <= limit:
+        has_vtags = tags_on and isinstance(emo, dict) and "voice_tags" in emo
+        vtags = emo.get("voice_tags") if (has_vtags and not seg.get("intimate")) else None
+        clean_emo = {k: v for k, v in emo.items() if k != "voice_tags"} if has_vtags else emo
+
+        def _make_child(piece, ptags):
             child = dict(seg)
+            child["text"] = piece
+            if has_vtags:
+                if clean_emo:
+                    child["emotion"] = dict(clean_emo)
+                else:
+                    child.pop("emotion", None)
             if vtags:
-                _attach_text_tagged(child, text, voice_tags.cap_tags(vtags))
-            out.append(child)
+                _attach_text_tagged(child, piece, ptags)
+            return child
+
+        if _ja_spoken_len(text) <= limit:
+            out.append(_make_child(text, voice_tags.cap_tags(vtags) if vtags else None))
             continue
         pieces = _ja_merge_short(_ja_split_text(text, limit))
         piece_tags = voice_tags.split_for_pieces(pieces, vtags) if vtags else [None] * len(pieces)
         for piece, ptags in zip(pieces, piece_tags):
-            child = dict(seg)
-            child["text"] = piece
-            if vtags:
-                _attach_text_tagged(child, piece, ptags)
-            out.append(child)
+            out.append(_make_child(piece, ptags))
     for i, seg in enumerate(out):
         seg["sub_index"] = i
     return out
@@ -890,8 +896,6 @@ class PrepareService:
                 emo["src_scope"] = "unknown_after_first_segment"
             text, extra = self._voice_fields(req, t, emo, translated=not passthrough)
             seg["text"] = text
-            if extra and extra.get("intimate") and isinstance(emo, dict) and "voice_tags" in emo:
-                emo = {k: v for k, v in emo.items() if k != "voice_tags"}
             # 情绪字段在 `_voice_fields` **之后**才挂：亲密码本锚可能在那一层刚写进 `emo`
             # （2026-11-10 直通路径，`emo` 进来时是空的）。空 dict 仍然不挂（= 没有情绪依据）。
             if emo:
