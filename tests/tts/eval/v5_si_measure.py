@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -27,25 +28,27 @@ TESTS = ROOT / "tests"
 REF_DIR = ROOT / "tts" / "ref_audio" / "albion"
 EVAL_DIR = HERE.parent
 DEFAULT_DATA = TESTS / "tts" / "data" / "v5_ab_20261216.json"
-DEFAULT_OUT = TESTS / "output" / "tts-v5-si-20261216"
+DEFAULT_OUT = TESTS / "output" / "tts-v5-lora-20261216"
 
 sys.path.insert(0, str(EVAL_DIR))
 import v5_ab_measure as AB  # noqa: E402  复用测量函数
 
 SEG_SECONDS = 1.5          # 漂移判定的分段长度
-DRIFT_HZ = 200.0
+DRIFT_HZ = 200.0           # #58 的口径
+PROD_DRIFT_HZ = 260.0      # 生产线的口径（#53 主脑更正后新增）
 SEG_MIN_VOICED_S = 0.2     # 一段里至少要有这么多有声帧才判
+SIM_FLOOR = 0.6            # 单条相似度淘汰线（#63 定的）
 
 
 def segment_drift(path: Path, seg_seconds: float = SEG_SECONDS) -> dict:
-    """整句之外按段看 F0：返回每段 F0 中位、最低段和 < 200 Hz 的段。"""
+    """整句之外按段看 F0：每段 F0 中位、最低段，以及 < 200 Hz / < 260 Hz 的段。"""
     f0, vflag, rms_db, hop_s, dur = AB.frame_features(path)
     thr = float(np.max(rms_db) - 30.0)
     voiced = vflag & (rms_db > thr)
     n = len(f0)
     seg = max(1, int(round(seg_seconds / hop_s)))
     min_voiced = max(1, int(round(SEG_MIN_VOICED_S / hop_s)))
-    segs, low = [], []
+    segs, low, low_prod = [], [], []
     for i0 in range(0, n, seg):
         i1 = min(n, i0 + seg)
         v = voiced[i0:i1]
@@ -57,6 +60,8 @@ def segment_drift(path: Path, seg_seconds: float = SEG_SECONDS) -> dict:
         segs.append(item)
         if med < DRIFT_HZ:
             low.append(item)
+        if med < PROD_DRIFT_HZ:
+            low_prod.append(item)
     return {
         "seg_seconds": seg_seconds,
         "n_segments": len(segs),
@@ -64,6 +69,8 @@ def segment_drift(path: Path, seg_seconds: float = SEG_SECONDS) -> dict:
         "min_seg_at": min(segs, key=lambda s: s["f0"])["t0"] if segs else None,
         "drift_segments": low,
         "drift_count": len(low),
+        "drift_segments_260": low_prod,
+        "drift_count_260": len(low_prod),
         "segments": segs,
     }
 
@@ -118,11 +125,36 @@ def centroids(cam, ref_names, valid_names) -> dict:
     }
 
 
+def load_probes(out_dir: Path, reuse_dirs, reuse_conds) -> list[dict]:
+    """本次渲染的 probe + 复用目录里指定条件的 probe。
+
+    复用的行带 `_dir`：wav 在那一轮的目录里，不重渲也不拷（index.html 用相对路径指过去）。
+    """
+    probes = []
+    for line in (out_dir / "probe.jsonl").read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not row.get("failed"):
+            probes.append(dict(row, _dir=str(out_dir)))
+    for extra in reuse_dirs:
+        extra = Path(extra)
+        if not (extra / "probe.jsonl").is_file():
+            raise SystemExit("复用目录没有 probe.jsonl：%s" % extra)
+        for line in (extra / "probe.jsonl").read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("cond") in reuse_conds and not row.get("failed"):
+                probes.append(dict(row, _dir=str(extra)))
+    return probes
+
+
 def measure(args) -> int:
     data = json.loads(Path(args.data).read_text(encoding="utf-8"))
     out_dir = Path(args.out)
-    probes = [json.loads(l) for l in (out_dir / "probe.jsonl").read_text(encoding="utf-8")
-              .splitlines() if l.strip()]
+    reuse_conds = {c.strip() for c in str(args.reuse_conds).split(",") if c.strip()}
+    probes = load_probes(out_dir, args.reuse_dir, reuse_conds)
     sents = {s["id"]: s for s in data["sentences"]}
 
     print("[si-measure] 加载 CAM++…", flush=True)
@@ -143,12 +175,13 @@ def measure(args) -> int:
     for p in probes:
         if p.get("failed"):
             continue
-        path = out_dir / p["file"]
+        path = Path(p.get("_dir", str(out_dir))) / p["file"]
         s = sents[p["sentence"]]
         e = AB.cam_embed(cam, path)
         row = {
             "file": p["file"], "cond": p["cond"], "sentence": p["sentence"],
             "seed": p["seed"], "dur": None, "elapsed_s": p.get("elapsed_s"),
+            "dir": p.get("_dir", str(out_dir)),
             "sim_valid": round(AB.cosine(e, center_valid), 4),
             "sim_train": round(AB.cosine(e, center_train), 4),
         }
@@ -176,17 +209,24 @@ def measure(args) -> int:
             r["dur_ratio_vs_ctrl"] = round(r["dur"] / c["dur"], 3)
 
     conds = sorted({r["cond"] for r in rows}, key=lambda c: (c != "ctrl", c))
+    bias_path = out_dir / "duration_bias.json"
+    bias = (json.loads(bias_path.read_text(encoding="utf-8"))
+            if bias_path.is_file() else None)
     metrics = {
         "out_dir": str(out_dir), "cam_bin": cam_bin, **cents,
         "ref_wavs": data["ref_wavs"], "seeds": sorted({r["seed"] for r in rows}),
+        "reuse_dirs": [str(Path(d)) for d in args.reuse_dir],
+        "reuse_conds": sorted(reuse_conds),
         "conditions": conds, "rows": rows,
         "aggregate": aggregate(rows, conds),
+        "duration_bias": (bias or {}).get("conditions"),
         "asr_model": None if args.skip_asr else args.whisper,
     }
     (out_dir / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=1),
                                           encoding="utf-8")
     (out_dir / "tables.md").write_text(build_tables(metrics), encoding="utf-8")
-    (out_dir / "index.html").write_text(build_index_html(rows, data, conds), encoding="utf-8")
+    (out_dir / "index.html").write_text(build_index_html(rows, data, conds, out_dir),
+                                        encoding="utf-8")
     print("\n[si-measure] 写好 metrics.json / tables.md / index.html → %s" % out_dir)
     return 0
 
@@ -200,6 +240,7 @@ def aggregate(rows, conds) -> dict:
         rs_asr = [r for r in rs if "missing" in r]
         ratios = [r["dur_ratio_vs_ctrl"] for r in rs if "dur_ratio_vs_ctrl" in r]
         drift_files = [r["file"] for r in rs if r["seg"]["drift_count"] > 0]
+        drift_files_260 = [r["file"] for r in rs if r["seg"]["drift_count_260"] > 0]
         out[c] = {
             "n": len(rs),
             "sim_valid_mean": round(float(np.mean([r["sim_valid"] for r in rs])), 4),
@@ -214,6 +255,11 @@ def aggregate(rows, conds) -> dict:
             "seg_drift_files": len(drift_files),
             "seg_drift_segments": sum(r["seg"]["drift_count"] for r in rs),
             "seg_drift_file_list": drift_files,
+            "seg_drift_260_files": len(drift_files_260),
+            "seg_drift_260_segments": sum(r["seg"]["drift_count_260"] for r in rs),
+            "seg_drift_260_file_list": drift_files_260,
+            "sim_below_floor": sum(1 for r in rs if r["sim_valid"] < SIM_FLOOR),
+            "sim_below_floor_files": [r["file"] for r in rs if r["sim_valid"] < SIM_FLOOR],
             "asr_missing_mean": (round(float(np.mean([r["missing"] for r in rs_asr])), 2)
                                  if rs_asr else None),
             "asr_missing_max": max((r["missing"] for r in rs_asr), default=None),
@@ -249,15 +295,17 @@ def build_tables(m: dict) -> str:
             c, a["n"], a["sim_valid_mean"], a["sim_valid_min"], a["sim_valid_max"],
             a["sim_train_mean"]))
     A("")
-    A("## 2. 男声漂移（按 1.5 秒小段判，任何一段 F0 中位 < 200 Hz）\n")
-    A("| 条件 | 整句 <200 Hz 条 | 有漂移段条数 | 漂移段总数 | F0 中位均值 | 最低整句中位 |")
-    A("| --- | --- | --- | --- | --- | --- |")
+    A("## 2. 男声漂移（按 1.5 秒小段判；两条线：200 Hz 是 #58 的口径，260 Hz 是生产线口径）\n")
+    A("| 条件 | 整句 <200 Hz 条 | <200 段条数 | <200 段总数 | <260 段条数 | <260 段总数 | F0 中位均值 |")
+    A("| --- | --- | --- | --- | --- | --- | --- |")
     for c in conds:
         a = agg[c]
-        A("| %s | %d | %d | %d | %.1f | %.1f |" % (
+        A("| %s | %d | %d | %d | %d | %d | %.1f |" % (
             c, a["whole_male_drift_files"], a["seg_drift_files"], a["seg_drift_segments"],
-            a["f0_median_mean"], a["f0_median_min"]))
+            a["seg_drift_260_files"], a["seg_drift_260_segments"], a["f0_median_mean"]))
     A("")
+    A("单条相似度 < %.1f 的条数：%s\n" % (
+        SIM_FLOOR, ", ".join("%s=%d" % (c, agg[c]["sim_below_floor"]) for c in conds)))
     A("## 3. 日语回读（faster-whisper）\n")
     A("| 条件 | n | 漏字均值 | 漏字最多 | recall 均值 | 念出英文的文件 |")
     A("| --- | --- | --- | --- | --- | --- |")
@@ -277,26 +325,52 @@ def build_tables(m: dict) -> str:
         A("| %s | %s | %s | %s | %s |" % (c, a["dur_ratio_mean"], a["dur_ratio_min"],
                                           a["dur_ratio_max"], a["elapsed_s_mean"]))
     A("")
+    bias = m.get("duration_bias")
+    if bias:
+        A("## 4b. 时长偏差（时长预测器对 5 条验证音频的预测 ÷ 真值）\n")
+        A("| 条件 | 总和比值 | 均值比值 |")
+        A("| --- | --- | --- |")
+        for c in conds:
+            b = bias.get(c)
+            if b:
+                A("| %s | %.4f | %.4f |" % (c, b["sum_ratio"], b["mean_ratio"]))
+        A("")
     A("## 5. 每条明细\n")
-    A("| 文件 | 条件 | 句 | seed | 时长 s | 对对照 | sim_valid | sim_train | F0 中位 | 漂移段 | 漏字 |")
-    A("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    A("| 文件 | 条件 | 句 | seed | 时长 s | 对对照 | sim_valid | sim_train | F0 中位 | <200 段 | <260 段 | 漏字 |")
+    A("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in sorted(m["rows"], key=lambda x: (x["sentence"], x["cond"], x["seed"])):
-        A("| %s | %s | %d | %d | %s | %s | %.4f | %.4f | %s | %d | %s |" % (
+        A("| %s | %s | %d | %d | %s | %s | %.4f | %.4f | %s | %d | %d | %s |" % (
             r["file"], r["cond"], r["sentence"], r["seed"], r.get("dur"),
             r.get("dur_ratio_vs_ctrl", "—"), r["sim_valid"], r["sim_train"],
-            r.get("f0_median"), r["seg"]["drift_count"], r.get("missing", "—")))
+            r.get("f0_median"), r["seg"]["drift_count"], r["seg"]["drift_count_260"],
+            r.get("missing", "—")))
     return "\n".join(L) + "\n"
 
 
 COND_LABELS = {"ctrl": "对照 · 零训练 + 6 条参考音"}
 
 
-def build_index_html(rows, data, conds) -> str:
+def wav_src(row: dict, out_dir: Path) -> str:
+    """index.html 里的音频地址：本目录的写文件名，复用目录的写相对路径。"""
+    d = Path(row.get("dir") or row.get("_dir") or str(out_dir))
+    try:
+        rel = d.resolve() == Path(out_dir).resolve()
+    except OSError:
+        rel = True
+    if rel:
+        return row["file"]
+    import os
+    return os.path.relpath(str((d / row["file"]).resolve()),
+                           str(Path(out_dir).resolve())).replace("\\", "/")
+
+
+def build_index_html(rows, data, conds, out_dir=None) -> str:
+    out_dir = Path(out_dir) if out_dir is not None else Path(".")
     sents = {s["id"]: s for s in data["sentences"]}
     by = {(r["sentence"], r["cond"], r["seed"]): r for r in rows}
     seeds = sorted({r["seed"] for r in rows})
     out = ["""<!doctype html>
-<html lang="zh"><head><meta charset="utf-8"><title>Irodori v5 音色嵌入挑点（2026-12-16）</title>
+<html lang="zh"><head><meta charset="utf-8"><title>Irodori v5 LoRA + 音色嵌入挑点（2026-12-16）</title>
 <style>
 body{font-family:-apple-system,"Yu Gothic UI","Microsoft YaHei",sans-serif;margin:24px;max-width:1200px;color:#1c1c1c}
 h1{font-size:20px}h2{font-size:15px;margin-top:26px;border-top:1px solid #ddd;padding-top:12px}
@@ -309,11 +383,12 @@ audio{width:230px;height:32px}
 td.seed{border-left:1px solid #eee}
 .low{color:#b00020;font-weight:600}
 </style></head><body>
-<h1>Irodori-TTS v5 音色嵌入（Speaker Inversion）挑点 · 2026-12-16</h1>
+<h1>Irodori-TTS v5 LoRA + 音色嵌入挑点 · 2026-12-16</h1>
 <p class="meta">8 句（#51 的无标签文本）× seed 11/22/33 = 24 条/条件。ctrl = 零训练 v5 + 6 条参考音
-（004/016/019/021/022/071）；pNNN = 用第 NNN 步的 <code>checkpoint_NNNNNNN.speaker.safetensors</code>
-（--ref-embed）代替参考音。其余参数：40 步、cfg_scale_speaker 5、independent。
-数字：sim_valid = 对 5 条验证音频平均声纹的余弦（主指标）；漂移 = 1.5 秒小段里有 F0 中位 &lt; 200 Hz 的段数。</p>
+（004/016/019/021/022/071）；pNNN = 音色嵌入单挂；lNNNe = 第 NNN 步 LoRA + 第 1250 步音色嵌入；
+lNNNr = 第 NNN 步 LoRA + 6 条参考音。其余参数：40 步、cfg_scale_speaker 5、independent。
+ctrl / p1250 两条沿用 <code>tts-v5-si-20261216</code> 那一轮的 wav。
+数字：sim_valid = 对 5 条验证音频平均声纹的余弦（主指标）；漂移 = 1.5 秒小段里 F0 中位 &lt; 260 Hz（生产口径）的段数。</p>
 """]
     for sid in sorted(sents):
         s = sents[sid]
@@ -328,13 +403,13 @@ td.seed{border-left:1px solid #eee}
                 if not r:
                     cells.append('<td class="seed">—</td>')
                     continue
-                drift = r["seg"]["drift_count"]
+                drift = r["seg"]["drift_count_260"]
                 cells.append(
                     '<td class="seed"><audio controls preload="none" src="%s"></audio>'
                     '<div class="meta">%ss（%.2f×）· sim_v %.3f · F0 %s%s%s</div></td>' % (
-                        r["file"], r.get("dur"), r.get("dur_ratio_vs_ctrl", 1.0),
+                        wav_src(r, out_dir), r.get("dur"), r.get("dur_ratio_vs_ctrl", 1.0),
                         r["sim_valid"], r.get("f0_median"),
-                        ' · <span class="low">漂移段 %d</span>' % drift if drift else "",
+                        ' · <span class="low">&lt;260 段 %d</span>' % drift if drift else "",
                         " · 漏字 %s" % r.get("missing") if r.get("missing") else ""))
             label = COND_LABELS.get(c, c)
             out.append('<tr><td class="cond">%s</td>%s</tr>' % (label, "".join(cells)))
@@ -353,8 +428,8 @@ def selftest() -> int:
     import wave
     import numpy as np
     problems = []
-    # 合成 3 秒 150 Hz 正弦（低频，应被判为漂移）与 3 秒 300 Hz 正弦（不漂移）
-    for hz, expect in ((150, True), (300, False)):
+    # 三条线：150 Hz（两条线都算漂移）、230 Hz（只过 260 线）、300 Hz（都不算）
+    for hz, low200, low260 in ((150, True, True), (230, False, True), (300, False, False)):
         sr = 16000
         t = np.arange(int(3 * sr)) / sr
         y = (0.3 * np.sin(2 * np.pi * hz * t) * 32767).astype("<i2")
@@ -366,15 +441,92 @@ def selftest() -> int:
                 w.setframerate(sr)
                 w.writeframes(y.tobytes())
             got = segment_drift(p)
-        if (got["drift_count"] > 0) != expect:
-            problems.append("%d Hz 正弦漂移判定 %r，期望 %r（%r）" % (
-                hz, got["drift_count"] > 0, expect, got["min_seg_f0"]))
+        if (got["drift_count"] > 0) != low200 or (got["drift_count_260"] > 0) != low260:
+            problems.append("%d Hz 正弦：<200=%r <260=%r，期望 %r / %r（%r）" % (
+                hz, got["drift_count"] > 0, got["drift_count_260"] > 0, low200, low260,
+                got["min_seg_f0"]))
+
+    # 复用目录：只取指定条件、不重渲；路径解析成 relpath 时本目录的文件仍是裸文件名
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        here, other = root / "now", root / "old"
+        here.mkdir()
+        other.mkdir()
+        rows = [
+            {"cond": "l100e", "file": "a.wav", "sentence": 1, "seed": 11},
+            {"cond": "l100e", "file": "bad.wav", "sentence": 2, "seed": 11, "failed": "x"},
+        ]
+        (here / "probe.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        old_rows = [
+            {"cond": "ctrl", "file": "c.wav", "sentence": 1, "seed": 11},
+            {"cond": "p1250", "file": "p.wav", "sentence": 1, "seed": 11},
+            {"cond": "p500", "file": "q.wav", "sentence": 1, "seed": 11},
+        ]
+        (other / "probe.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in old_rows) + "\n", encoding="utf-8")
+        got = load_probes(here, [other], {"ctrl", "p1250"})
+        conds = sorted(r["cond"] for r in got)
+        if conds != ["ctrl", "l100e", "p1250"]:
+            problems.append("复用后条件不对：%r" % conds)
+        if any(r.get("failed") for r in got):
+            problems.append("失败的行不该进测量：%r" % got)
+        if wav_src([r for r in got if r["cond"] == "l100e"][0], here) != "a.wav":
+            problems.append("本目录的 wav_src 不是裸文件名")
+        src = wav_src([r for r in got if r["cond"] == "ctrl"][0], here)
+        if src != "../old/c.wav":
+            problems.append("复用目录的 wav_src 不对：%r" % src)
+
+    # 相似度 < 0.6 的计数
+    fake = [{"cond": "l100e", "sim_valid": 0.59, "sim_train": 0.6, "f0_median": 400.0,
+             "whole_male_drift": False, "seg": {"drift_count": 0, "drift_count_260": 1},
+             "file": "x.wav", "dur_ratio_vs_ctrl": 1.0, "elapsed_s": 1.0, "missing": 0,
+             "recall": 1.0, "english": []},
+            {"cond": "l100e", "sim_valid": 0.70, "sim_train": 0.7, "f0_median": 400.0,
+             "whole_male_drift": False, "seg": {"drift_count": 0, "drift_count_260": 0},
+             "file": "y.wav", "dur_ratio_vs_ctrl": 1.0, "elapsed_s": 1.0, "missing": 0,
+             "recall": 1.0, "english": []}]
+    agg = aggregate(fake, ["l100e"])["l100e"]
+    if agg["sim_below_floor"] != 1 or agg["seg_drift_260_segments"] != 1:
+        problems.append("聚合计数不对：floor=%s 260=%s" % (
+            agg["sim_below_floor"], agg["seg_drift_260_segments"]))
+
     for p in problems:
         print("[selftest] FAIL " + p)
     if problems:
         return 1
-    print("[selftest] OK：分段漂移判定（150 Hz 判漂移 / 300 Hz 不判）")
+    print("[selftest] OK：150/230/300 Hz 三条线、复用目录的 probe 合并与相对路径、<0.6 与 <260 计数")
     return 0
+
+
+def scene_check(args) -> int:
+    """推荐点的 L01/L02/L12：能不能出声、标签有没有被念出来。"""
+    scene_dir = Path(args.out) / "scene"
+    probe_path = scene_dir / "probe.jsonl"
+    if not probe_path.is_file():
+        raise SystemExit("没有台词 probe：%s" % probe_path)
+    probes = [json.loads(l) for l in probe_path.read_text(encoding="utf-8").splitlines()
+              if l.strip()]
+    from faster_whisper import WhisperModel
+    asr = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=8)
+    rows = []
+    for p in probes:
+        path = scene_dir / p["file"]
+        spoken = AB.strip_tags(p["text"])
+        got = AB.asr_readback(asr, path, spoken)
+        tag_words = sorted({w.lower() for w in re.findall(r"[A-Za-z]{2,}", p["text"])})
+        leaked = sorted(set(got.get("english") or []) & set(tag_words))
+        rows.append({"file": p["file"], "id": p.get("id"), "seconds": p.get("seconds"),
+                     "spoken": spoken, "asr": got["asr"], "missing": got["missing"],
+                     "recall": got["recall"], "english": got.get("english"),
+                     "tag_words": tag_words, "leaked_tag_words": leaked})
+        print("[scene-check] %-26s %5.2fs 漏字=%s 英文=%s" % (
+            p["file"], p.get("seconds") or 0, got["missing"], got.get("english") or "无"),
+            flush=True)
+    out = scene_dir / "scene_check.json"
+    out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("[scene-check] 写好 %s" % out)
+    return 0 if not any(r["leaked_tag_words"] for r in rows) else 1
 
 
 def main() -> int:
@@ -383,10 +535,18 @@ def main() -> int:
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--whisper", default="small")
     ap.add_argument("--skip-asr", action="store_true")
+    ap.add_argument("--reuse-dir", action="append", default=[],
+                    help="上一轮的输出目录：复用其中条件的 wav（不重渲）")
+    ap.add_argument("--reuse-conds", default="ctrl,p1250",
+                    help="从复用目录里取哪些条件")
+    ap.add_argument("--scene-check", action="store_true",
+                    help="只查 <out>/scene 里台词 wav 的回读")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
+    if args.scene_check:
+        return scene_check(args)
     return measure(args)
 
 
