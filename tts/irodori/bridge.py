@@ -82,6 +82,7 @@ DENIA_PROMPT = "怎么啊？如果有你在也不放心，那就干脆给我也�
 
 # 语种判据与「网址/路径剥除」只留 bridge_v2 一份（v1 路径与 /v2/prepare 共用）
 from bridge_v2 import has_readable, is_japanese, strip_links  # noqa: E402
+import voice_tags  # noqa: E402
 
 # 句间留白：合成结果尾巴再补一段纯静音 —— 她一句接一句太赶（2026-09-21 用户反馈）时用来留换气。
 # 实测每段本来就有 ~0.78s 低电平尾音，但阈值一过还是"连着说"的听感 ⇒ 叠一层真静音。
@@ -288,7 +289,9 @@ def to_japanese_ex(text: str, context: str = ""):
             # 拒绝闸门同样套在 JSON 这条腿上（2026-11-09）：英文拒绝在 _parse_emotion_json 里抠不出 ja，
             # 但 got 非空 ⇒ 不走下面 DeepSeek 的 JSON 腿，白等一次又退回 to_japanese 再问一次 Gemini（还是拒）。
             # 过 _leg 之后拒绝＝空串，直接落到 DeepSeek，译文和情绪一起拿回来。正常 JSON 里有日文，不会误判。
-            prompt, user_text = with_context(TRANSLATE_PROMPT + EMOTION_PROMPT, t, context)
+            tags_on = voice_tags.voice_tags_on()
+            emo_prompt = TRANSLATE_PROMPT + EMOTION_PROMPT + (voice_tags.prompt_addon() if tags_on else "")
+            prompt, user_text = with_context(emo_prompt, t, context)
             # 对冲：首腿超过 HEDGE_S 还没回来就并行发 DeepSeek 的 JSON 腿（同一次调用顺带情绪），
             # 谁先给出合格译文用谁。首腿先回但被拒时，已在路上的对冲腿照样等到底。
             got, _win, fired = _hedge(
@@ -299,14 +302,21 @@ def to_japanese_ex(text: str, context: str = ""):
             if not got and key and not fired:
                 got = _ask(key, user_text, model, endpoint, prompt=prompt)
             ja, emo = _parse_emotion_json(got) if got else ("", None)
+            vtags = []
+            if tags_on and ja:
+                ja, vtags = voice_tags.split(ja)
+                ja = ja.strip()
+                vtags = voice_tags.apply_sound_fallback(ja, vtags)
             if ja and _complete(t, ja):
                 # 中文原文里的明示线索由**我们自己的规则**抽（确定性、不依赖模型回抄），
                 # 它们在日语译文里已经看不到了（`（小声）` 会被译成日语、emoji 会被丢掉）。
                 cues = zh_source_cues(t)
-                if cues or emo:
+                if cues or emo or vtags:
                     emo = dict(emo or {})
                     if cues:
                         emo["src"] = cues
+                    if vtags:
+                        emo["voice_tags"] = vtags
                     print("[emotion] %s fields=%s" % (text_meta(ja), ",".join(sorted(emo))), flush=True)
                     return ja, emo
             if got or key:
