@@ -63,7 +63,7 @@
 
     # 2b) L 组：v5 + LoRA + 说话人嵌入（同样要显卡，参数都必填；可与 N 组同一进程分两次跑）
     tts/irodori-v5/.venv/Scripts/python.exe tests/tts/eval/v5_scene_ab.py --render-l \
-        --lora-adapter tts/irodori-v5/outputs/albion_lora/final \
+        --lora-adapter tts/irodori-v5/outputs/albion_lora/checkpoint_0000100 \
         --ref-embed tts/irodori-v5/outputs/albion_si/checkpoint_0001250.speaker.safetensors
 
     # 2c) 只用 CPU 重判（改过归一化/门槛后不用重跑听写）：旧 decisions.json 备份成 decisions_v1.json
@@ -1496,7 +1496,7 @@ def _page_html(items) -> str:
            ".clip{display:flex;gap:10px;align-items:center;margin:6px 0}"
            "audio{flex:1;min-width:0}.opts{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}"
            ".opts b{min-width:86px}label{cursor:pointer;padding:4px 0}.note{margin-top:8px}"
-           ".note input{width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:6px;"
+           ".note input{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ddd;border-radius:6px;"
            "font:14px system-ui}.hint{color:#c0392b;font-size:14px;min-height:20px;margin-top:4px}"
            "#out{font:600 16px ui-monospace,monospace;user-select:all;"
            "overflow-wrap:anywhere;background:#fff;border:1px dashed #bbb;padding:10px;"
@@ -1517,7 +1517,7 @@ function refresh(){
     const q = 'q' + pad(i), tag = IDS[i-1];
     const m = val(q + '_most'), l = val(q + '_least');
     parts.push(tag + ' 最像=' + (m ? TOK[m] : '_') + ' 最不像=' + (l ? TOK[l] : '_'));
-    const conflict = !!m && !!l && m === l;
+    const conflict = !!m && !!l && m !== 'X' && m === l;
     const w = document.getElementById('w' + pad(i));
     if (w) w.textContent = conflict ? '最像和最不像选了同一条，请重选' : '';
     if (conflict) bad.push(tag);
@@ -1553,8 +1553,10 @@ refresh();
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<title>阿尔比恩 盲听 12 句</title><style>%s</style></head><body>\n" % CSS)
     body = ["<h1>阿尔比恩 · 盲听 12 句</h1>",
-            "<p>每题三条说的是同一句话，只有「听起来像不像她」不同。先选<b>最像她的</b>，"
-            "再选<b>最不像她的</b>；听不出就选「听不出差别」。顺序是随机的，别猜。</p>",
+            "<p>每题三条说的是同一句话。先看情境和台词，再听三条："
+            "选出<b>最像她在这个情境里会说的样子</b>的一条，再选<b>最不像的</b>一条。"
+            "主要听语气和情绪对不对，不只是音色像不像。"
+            "听不出就选「听不出差别」。顺序是随机的，别猜。</p>",
             "<form id=\"f\">"]
     for it in items:
         body.append(
@@ -1563,12 +1565,12 @@ refresh();
             "<div class=\"clip\"><b>A</b><audio controls preload=\"none\" src=\"%s\"></audio></div>"
             "<div class=\"clip\"><b>B</b><audio controls preload=\"none\" src=\"%s\"></audio></div>"
             "<div class=\"clip\"><b>C</b><audio controls preload=\"none\" src=\"%s\"></audio></div>"
-            "<div class=\"opts\"><b>最像她的</b>"
+            "<div class=\"opts\"><b>最像她会说的样子</b>"
             "<label><input type=\"radio\" name=\"q%02d_most\" value=\"A\">A</label>"
             "<label><input type=\"radio\" name=\"q%02d_most\" value=\"B\">B</label>"
             "<label><input type=\"radio\" name=\"q%02d_most\" value=\"C\">C</label>"
             "<label><input type=\"radio\" name=\"q%02d_most\" value=\"X\">听不出差别</label></div>"
-            "<div class=\"opts\"><b>最不像她的</b>"
+            "<div class=\"opts\"><b>最不像的</b>"
             "<label><input type=\"radio\" name=\"q%02d_least\" value=\"A\">A</label>"
             "<label><input type=\"radio\" name=\"q%02d_least\" value=\"B\">B</label>"
             "<label><input type=\"radio\" name=\"q%02d_least\" value=\"C\">C</label>"
@@ -2113,7 +2115,8 @@ def run_selftest(args) -> int:
         problems.append("页面不是 12 题 × 三个播放器")
     if "id=\"out\"" not in html or "NQ=12" not in html:
         problems.append("页面缺「一行答案」")
-    for need_html in ("_most", "_least", "id=\"copy\"", "最像", "最不像"):
+    for need_html in ("_most", "_least", "id=\"copy\"", "最像她会说的样子", "最不像的",
+                      "先看情境和台词", "不只是音色像不像"):
         if need_html not in html:
             problems.append("页面缺 %r" % need_html)
 
