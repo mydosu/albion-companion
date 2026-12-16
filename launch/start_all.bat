@@ -14,7 +14,7 @@ if not exist "%WIFE%\logs" mkdir "%WIFE%\logs"
 
 rem TTS 引擎二选一：irodori（默认，:9889 五船日语特化）或 gsv（:9880 Denia 中文角色）
 if not defined ALBION_TTS_ENGINE set "ALBION_TTS_ENGINE=irodori"
-if /i not "!ALBION_TTS_ENGINE!"=="gsv" set "ALBION_TTS_ENGINE=irodori"
+if /i not "!ALBION_TTS_ENGINE!"=="gsv" if /i not "!ALBION_TTS_ENGINE!"=="v5" set "ALBION_TTS_ENGINE=irodori"
 
 rem 系统 Python：眼睛采集端和自检只用标准库，ALBION_PYTHON 优先，否则 PATH 上的 python
 set "SYS_PY=python"

@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse, Response
 import cue_scope
 import emotion_codebook
 import scene_plan as SP
+import tts_engine
 import voice_caption
 import voice_tags
 from json_body import read_json_body    # 非 UTF-8 请求体（GBK）不再 500，见模块注释
@@ -300,7 +301,29 @@ class PrepareResult:
 # 对应 `inference_runtime` 里 `fixed_target_latent_steps` 那条「long-tail stability」警告。
 # 58 字（12 秒）的块复测全部完整 ⇒ 在**生成 ja_segments 的地方**把超过 60 字的子段再切开，
 # 9885 已经支持一个单元带多个子段（逐个 sub_index 送渲染），切点放这里不动 9885 的契约。
-JA_SEG_MAX = 60          # 一个子段最多这么多**朗读字**（口径同 render_queue._spoken_chars）
+# 2026-12-17 v5：切段上限按引擎给（`ALBION_TTS_ENGINE`，与 9889 读同一份 local.env）：
+#   v4.1 = 60 朗读字（上面实测的上限）；
+#   v5   = 120 朗读字（v5 一次能合成 60 秒，少切几刀少一个气口）；
+# `ALBION_JA_SEG_MAX` 可显式覆盖（任何引擎都生效；v4.1 不写就还是 60）。
+JA_SEG_MAX_V4 = 60
+JA_SEG_MAX_V5 = 120
+
+
+def ja_seg_max(environ=None):
+    """这个进程该用的切段上限（朗读字）。非法/非正的覆盖值按引擎默认。"""
+    raw = str((os.environ if environ is None else environ)
+              .get("ALBION_JA_SEG_MAX", "") or "").strip()
+    if raw:
+        try:
+            n = int(raw)
+            if n > 0:
+                return n
+        except ValueError:
+            pass
+    return JA_SEG_MAX_V5 if tts_engine.engine_name(environ) == "v5" else JA_SEG_MAX_V4
+
+
+JA_SEG_MAX = ja_seg_max()
 JA_SEG_MIN = 8           # 切出来的碎片低于这个字数就并回相邻段
 _JA_SENT_END = "。！？!?"
 _JA_COMMA = "、，,"
@@ -571,8 +594,9 @@ def _ja_cut_at_comma(text, limit):
     return best
 
 
-def _ja_split_text(text, limit=JA_SEG_MAX):
+def _ja_split_text(text, limit=None):
     """把一段日文切成朗读字数 ≤ limit 的子段：先句末、再逗号、都没有就不切；超长递归再切。"""
+    limit = JA_SEG_MAX if limit is None else limit
     if _ja_spoken_len(text) <= limit:
         return [text]
     cut = _ja_cut_at_sentence_end(text, limit)
@@ -610,12 +634,13 @@ def _attach_text_tagged(seg, piece, tags):
               % (len(piece), len(tagged)), flush=True)
 
 
-def _split_ja_segments(segs, limit=JA_SEG_MAX):
+def _split_ja_segments(segs, limit=None):
     """把过长的子段切开；其它字段（emotion / voice_caption / …）原样复制，sub_index 重编号。
 
     只在文本上动刀：字幕走 `display.span`（源中文，一个单元一次），渲染按 `unit_id:sub_index`
     配对，所以切开只让音频更细，不会影响显示。
     """
+    limit = JA_SEG_MAX if limit is None else limit
     tags_on = voice_tags.voice_tags_on()
     out = []
     for seg in segs:
