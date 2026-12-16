@@ -28,6 +28,7 @@ import cue_scope
 import emotion_codebook
 import scene_plan as SP
 import voice_caption
+import voice_tags
 from json_body import read_json_body    # 非 UTF-8 请求体（GBK）不再 500，见模块注释
 
 KANA = re.compile(r"[\u3040-\u30ff]")
@@ -595,21 +596,47 @@ def _ja_merge_short(pieces):
     return out
 
 
+def _attach_text_tagged(seg, piece, tags):
+    """把标签插回子段并校验剥标签后逐字等于 text；不等就不加并打一行日志。"""
+    if not tags:
+        seg.pop("text_tagged", None)
+        return
+    tagged = voice_tags.join(piece, tags)
+    if voice_tags.strip_tags(tagged) == piece:
+        seg["text_tagged"] = tagged
+    else:
+        seg.pop("text_tagged", None)
+        print("[voice-tags] 剥除标签后与 text 不等，跳过 text_tagged (text_len=%d tagged_len=%d)"
+              % (len(piece), len(tagged)), flush=True)
+
+
 def _split_ja_segments(segs, limit=JA_SEG_MAX):
     """把过长的子段切开；其它字段（emotion / voice_caption / …）原样复制，sub_index 重编号。
 
     只在文本上动刀：字幕走 `display.span`（源中文，一个单元一次），渲染按 `unit_id:sub_index`
     配对，所以切开只让音频更细，不会影响显示。
     """
+    tags_on = voice_tags.voice_tags_on()
     out = []
     for seg in segs:
         text = seg.get("text") or ""
+        emo = seg.get("emotion")
+        vtags = (emo.get("voice_tags")
+                 if tags_on and isinstance(emo, dict) and not seg.get("intimate")
+                 else None)
         if _ja_spoken_len(text) <= limit:
-            out.append(dict(seg))
+            child = dict(seg)
+            if vtags:
+                _attach_text_tagged(child, text, voice_tags.cap_tags(vtags))
+            out.append(child)
             continue
-        for piece in _ja_merge_short(_ja_split_text(text, limit)):
+        pieces = _ja_merge_short(_ja_split_text(text, limit))
+        piece_tags = voice_tags.split_for_pieces(pieces, vtags) if vtags else [None] * len(pieces)
+        for piece, ptags in zip(pieces, piece_tags):
             child = dict(seg)
             child["text"] = piece
+            if vtags:
+                _attach_text_tagged(child, piece, ptags)
             out.append(child)
     for i, seg in enumerate(out):
         seg["sub_index"] = i
@@ -863,6 +890,8 @@ class PrepareService:
                 emo["src_scope"] = "unknown_after_first_segment"
             text, extra = self._voice_fields(req, t, emo, translated=not passthrough)
             seg["text"] = text
+            if extra and extra.get("intimate") and isinstance(emo, dict) and "voice_tags" in emo:
+                emo = {k: v for k, v in emo.items() if k != "voice_tags"}
             # 情绪字段在 `_voice_fields` **之后**才挂：亲密码本锚可能在那一层刚写进 `emo`
             # （2026-11-10 直通路径，`emo` 进来时是空的）。空 dict 仍然不挂（= 没有情绪依据）。
             if emo:
