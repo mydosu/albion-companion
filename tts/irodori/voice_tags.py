@@ -235,16 +235,16 @@ def apply_sound_fallback(plain: str, tags) -> list[dict]:
       * 笑声 `ふふ/うふふ/くすっ` → `[soft breathy giggle]`（需在 SOUND_TAGS 中）
       * 叹气 `はぁ/はあ/ふぅ/ふう` → `[soft sigh]`（需在 SOUND_TAGS 中）
       * `はあ？` 这类反问不补；`はぁ、はぁ` 这类连喘不补；耳语不做兜底。
-      * 结果仍受 MAX_TAGS_PER_SEGMENT 上限约束（语气优先、靠前优先）。
+      * 只负责补全，不做每段数量裁剪（上限裁剪由下游切段与 `join` 按子段执行）。
     """
     out = [dict(t) for t in (tags or [])]
     if not plain:
-        return cap_tags(out)
+        return out
     sound_set = frozenset(SOUND_TAGS)
     giggle_tag = "[soft breathy giggle]" if "[soft breathy giggle]" in sound_set else ""
     sigh_tag = "[soft sigh]" if "[soft sigh]" in sound_set else ""
     if not giggle_tag and not sigh_tag:
-        return cap_tags(out)
+        return out
 
     sound_positions = {int(t.get("pos", -1)) for t in out if t.get("kind") == "sound"}
     added = []
@@ -289,7 +289,7 @@ def apply_sound_fallback(plain: str, tags) -> list[dict]:
             added.append({"tag": sigh_tag, "pos": pos, "kind": "sound"})
 
     if not added:
-        return cap_tags(out)
+        return out
 
     # 合并并按 pos 排序；同一 pos 处把补上的声音标签放在已有标签之后（紧挨拟声词前面）
     merged = [(int(t.get("pos", 0)), 0, i, t) for i, t in enumerate(out)]
@@ -297,7 +297,7 @@ def apply_sound_fallback(plain: str, tags) -> list[dict]:
     for j, t in enumerate(added):
         merged.append((int(t["pos"]), 1, base_i + j, t))
     merged.sort(key=lambda item: (item[0], item[1], item[2]))
-    return cap_tags([item[3] for item in merged])
+    return [item[3] for item in merged]
 
 
 def _pos_to_index(text: str, spoken_indices: list[int], pos: int) -> int:

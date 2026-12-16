@@ -431,12 +431,33 @@ class SoundFallbackTest(unittest.TestCase):
     def test_respects_max_three_cap_with_tone_priority(self):
         tags = [
             {"tag": "[calm, composed]", "pos": 0, "kind": "tone"},
-            {"tag": "[wistful, breathy]", "pos": 5, "kind": "tone"},
-            {"tag": "[cheerful, excited]", "pos": 10, "kind": "tone"},
+            {"tag": "[wistful, breathy]", "pos": 2, "kind": "tone"},
+            {"tag": "[cheerful, excited]", "pos": 4, "kind": "tone"},
         ]
-        out = VT.apply_sound_fallback("はぁ、大変です。", tags)
-        self.assertEqual(len(out), 3)
-        self.assertTrue(all(t["kind"] == "tone" for t in out))
+        fallback_tags = VT.apply_sound_fallback("はぁ、大変ですね。", tags)
+        self.assertEqual(len(fallback_tags), 4)
+        joined = VT.join("はぁ、大変ですね。", fallback_tags)
+        _, final_tags = VT.split(joined)
+        self.assertEqual(len(final_tags), 3)
+        self.assertTrue(all(t["kind"] == "tone" for t in final_tags))
+
+    def test_long_sentence_fallback_survives_before_split_and_caps_per_segment(self):
+        p1 = "あ" * 35 + "。"
+        p2 = "ふふ、" + "い" * 35 + "。"
+        full = p1 + p2
+        tags = [
+            {"tag": "[calm, composed]", "pos": 0, "kind": "tone"},
+            {"tag": "[soft inhalation]", "pos": 10, "kind": "sound"},
+            {"tag": "<whisper>", "pos": 20, "end": 30, "kind": "range"},
+        ]
+        all_tags = VT.apply_sound_fallback(full, tags)
+        with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
+            out = B._split_ja_segments([{"sub_index": 0, "text": full, "emotion": {"voice_tags": all_tags}}])
+        self.assertEqual(len(out), 2)
+        self.assertIn("[soft breathy giggle]", out[1]["text_tagged"])
+        for seg in out:
+            _, seg_tags = VT.split(seg["text_tagged"])
+            self.assertLessEqual(len(seg_tags), 3)
 
 
 if __name__ == "__main__":
