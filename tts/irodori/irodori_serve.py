@@ -26,6 +26,14 @@ AUDIO_ROOT = os.environ.get("ALBION_REF_AUDIO") or os.path.join(os.path.dirname(
 SHIPS = ("albion", "taihou", "shinano", "brest", "jinshi")
 DEFAULT_SHIP = os.environ.get("TTS_DEFAULT_VOICE", "albion").strip().lower() or "albion"  # 换角色：设此环境变量，默认 albion
 
+# 2026-12-17：引擎开关（config/local.env 的 ALBION_TTS_ENGINE）：v4.1（默认）或 v5。
+# 默认值一个字节都不动；非法值按 v4.1 并打一行日志（配置项见 config/local.env.example）。
+import tts_engine
+ENGINE = tts_engine.engine_name()
+if not tts_engine.engine_known():
+    print("[irodori] 未知 ALBION_TTS_ENGINE=%r，按 v4.1 跑（合法值：irodori / v4 / v5）"
+          % tts_engine.engine_raw(), flush=True)
+
 
 LORA_OFF = {}   # 2026-09-14：大凤改用"干净 53 条 + 低步数 LoRA@200"（盲听定稿 B 方案）→ 现在五船全挂 LoRA
 
@@ -113,27 +121,28 @@ def ship_assets(ship: str):
         refs = sorted(glob.glob(os.path.join(au, "*.wav")))[:4]
     return lora, emb, refs
 
-# ---------------- 常驻模型：缓存 InferenceRuntime ----------------
-import infer as infer_mod
-
+# ---------------- 常驻模型：缓存 InferenceRuntime（v4.1） ----------------
+# v5 与 v4.1 的 python 包同名（irodori_tts），同一进程只能有一套：v5 不 import infer，
+# 改走 `engine_v5`（用 v5 自己的 venv 跑这份 9889 程序，只把「合成这一句」换成 v5）。
 _cache = {}
-_orig_from_key = infer_mod.InferenceRuntime.from_key
+
+if ENGINE == "v4":
+    import infer as infer_mod
+    _orig_from_key = infer_mod.InferenceRuntime.from_key
+
+    def _cached_from_key(key):
+        k = (key.checkpoint, key.model_device, str(key.model_precision), str(key.codec_precision))
+        if k not in _cache:
+            print(f"[irodori] 首次加载模型（{os.path.basename(key.checkpoint)}）...", flush=True)
+            _cache[k] = _orig_from_key(key)
+            print("[irodori] 模型已常驻，后续请求不再重载", flush=True)
+        return _cache[k]
+
+    infer_mod.InferenceRuntime.from_key = staticmethod(_cached_from_key)
 
 
-def _cached_from_key(key):
-    k = (key.checkpoint, key.model_device, str(key.model_precision), str(key.codec_precision))
-    if k not in _cache:
-        print(f"[irodori] 首次加载模型（{os.path.basename(key.checkpoint)}）...", flush=True)
-        _cache[k] = _orig_from_key(key)
-        print("[irodori] 模型已常驻，后续请求不再重载", flush=True)
-    return _cache[k]
-
-
-infer_mod.InferenceRuntime.from_key = staticmethod(_cached_from_key)
-
-
-def _run_infer(text, caption, cfg_caption, out_wav, ship=DEFAULT_SHIP, seed=None,
-               min_seconds=None, duration_report=None):
+def _run_infer_v4(text, caption, cfg_caption, out_wav, ship=DEFAULT_SHIP, seed=None,
+                  min_seconds=None, duration_report=None, text_tagged=None):
     """在进程内以 CLI 等价参数调用 infer.py（模型已缓存，LoRA/嵌入按船切换）。
 
     `seed=None` 时**不传** `--seed` ⇒ 保持生产原有的随机采样（astra-3 §4.1：
@@ -141,6 +150,9 @@ def _run_infer(text, caption, cfg_caption, out_wav, ship=DEFAULT_SHIP, seed=None
 
     `min_seconds`（2026-11-07）：块内朗读字数算出的时长下限；`None` ⇒ 不传，行为与之前一致。
     `duration_report`：让 infer.py 把 pred/used/floor 写成 JSON，队列据此在 final 行标 `floor=1`。
+
+    `text_tagged`（2026-12-17）：v5 用的带标签文本；**v4.1 收到一律忽略**（念的、日志里的、
+    字幕里的都还是 `text`）。
     """
     lora, emb, refs = ship_assets(ship)
     argv = [os.path.join(ROOT, "infer.py"),          # argv[0] 必须是"程序名"，不能是 python 路径
@@ -208,6 +220,23 @@ def _release_vram():
         pass
 
 
+# ---------------- 合成腿：v4.1 原样，或 v5（同一签名） ----------------
+if ENGINE == "v5":
+    import engine_v5 as _engine_v5
+    _V5 = _engine_v5.Engine(refs_for_ship=lambda ship: ship_assets(ship)[2])
+    CKPT = _V5.cfg["checkpoint"]        # token 守卫与 /health 跟着 v5 的 checkpoint
+    print("[irodori] 引擎=v5（v5 目录 %s；ALBION_IRODORI_V5 可改）" % _V5.cfg["root"], flush=True)
+
+    def _run_infer(text, caption, cfg_caption, out_wav, ship=DEFAULT_SHIP, seed=None,
+                   min_seconds=None, duration_report=None, text_tagged=None):
+        return _V5.run_infer(text, caption, cfg_caption, out_wav, ship, seed=seed,
+                             min_seconds=min_seconds, duration_report=duration_report,
+                             text_tagged=text_tagged)
+else:
+    _V5 = None
+    _run_infer = _run_infer_v4
+
+
 from fastapi import FastAPI
 import time
 import uvicorn
@@ -223,7 +252,7 @@ def health():
         lora, emb, refs = ship_assets(s)
         out[s] = {"lora": bool(lora), "ref_embed": bool(emb), "refs": len(refs),
                   "joint_cfg": ship_cfg(s)["joint_cfg"]}
-    return {"ok": True, "ships": out}
+    return {"ok": True, "engine": ENGINE, "ships": out}
 
 
 # ── token 预算守卫（astra-3 §2.3.4）：只数 token，不动任何合成参数 ──
@@ -262,7 +291,15 @@ import render_queue as _rq, scene_plan as _sp, serve_v2 as _sv2         # noqa: 
 _queue = _rq.RenderQueue(
     synth=lambda unit, out_wav: _rq.run_infer_synth(unit, out_wav, _run_infer, DEFAULT_SHIP))
 _rq.install(app, _queue, all_ships=all_ships())
-_rq.TOKEN_COUNT = _token_count     # 真 tokenizer 数：超预算显式失败，不让模型静默截断
+if ENGINE == "v5":
+    # v5 的两处口径差：男声漂移按段判（v5_scene_ab 同一套判据）；token 预算按 v5 底模
+    # （max_text_len=1024，v4.1 是 256）；正文长度上限跟着放到 400 字（桥 v5 切段上限 120 朗读字）。
+    _rq.MALE_GUARD_MODE = "segment"
+    _rq.TOKEN_COUNT = _V5.token_count
+    _rq.TOKEN_LIMIT = _V5.token_limit()
+    _rq.MAX_TEXT_CHARS = 400
+else:
+    _rq.TOKEN_COUNT = _token_count     # 真 tokenizer 数：超预算显式失败，不让模型静默截断
 _sp.install(app)          # /v2/plan —— 漏了 S 侧第一步就 404（P7 真机实测踩到）
 _sv2.install(app, _queue, all_ships=all_ships(), default_ship=DEFAULT_SHIP)
 
@@ -277,7 +314,7 @@ def _warmup():
 
 
 if __name__ == "__main__":
-    print(f"[irodori] 船: {', '.join(all_ships())}  (单进程常驻模型，换船只换 LoRA/嵌入)", flush=True)
+    print(f"[irodori] 引擎={ENGINE} 船: {', '.join(all_ships())}  (单进程常驻模型，换船只换 LoRA/嵌入)", flush=True)
     for s in all_ships():
         lora, emb, refs = ship_assets(s)
         print(f"  {s:8s} lora={'有' if lora else '无'} embed={'有' if emb else '无'} 兜底refs={len(refs)}", flush=True)

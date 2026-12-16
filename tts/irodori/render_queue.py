@@ -67,6 +67,16 @@ MALE_F0_MAX_HZ = 260.0           # 正常最低 274Hz；10-31 一句 226Hz 的�
 TAIL_CLIP_DB = 30.0              # 原始 wav 末 30ms 峰值 > 全段峰值 -30dB ⇒ 上游把话截在响处
 TAIL_PROBE_S = 0.03              # 「末段」取多长（与 gap_shaper.FADE_GATE_DB 的 30ms 同口径）
 
+# 男声漂移的两种口径（2026-12-17）：
+#   "whole"   = v4.1 原样：整句 F0 中位 < 260Hz 才算（默认，行为一点不变）；
+#   "segment" = v5：整句中位会被前半的正常部分拉回来，所以按 v5_scene_ab 的口径**按段判**
+#               （≥0.3s 静音切段；每段 ≥0.5s 且有声比例 ≥0.15 的看段内 F0 中位；仍只查
+#               MALE_GUARD_SHIPS）。由 9889 启动时按引擎设置（irodori_serve）。
+MALE_GUARD_MODE = "whole"
+DRIFT_MIN_GAP_S = 0.30
+DRIFT_MIN_SEG_S = 0.50
+DRIFT_MIN_VOICED_RATIO = 0.15
+
 # ---- 时长下限：预测短了模型会吞掉句尾（2026-11-07）---------------------------------
 # 复现（同文本同 seed 重渲 45 段）：时长预测器只按文本给一个帧预算，预算紧了模型不是放慢而是
 # **丢尾**——90 字块 15.20s、尾静音 0.00s（全程有声到文件末尾）、whisper 转写缺最后一整句，
@@ -126,14 +136,26 @@ def run_infer_synth(unit, out_wav, run_infer, default_ship):
         min_s = _min_seconds_for(unit.get("text"))
     else:
         min_s = min(TTS_MAX_SECONDS, max(TTS_MIN_SECONDS, float(min_s)))
+    extra = {}
+    tagged = unit.get("text_tagged")
+    if isinstance(tagged, str) and tagged.strip():
+        # 2026-12-17：v5 念带标签的文本；v4.1 的 `_run_infer` 收下也忽略（只念 text）。
+        # 桥没写标签时一个字段都不多传，v4.1 的调用与之前逐字节相同。
+        extra["text_tagged"] = tagged
+    report_ok = False
     try:
         run_infer(unit["text"], unit.get("caption") or "", unit.get("cfg") or 3.0, out_wav, ship,
-                  seed=unit.get("seed"), min_seconds=min_s,
-                  duration_report=report)
+                  seed=unit.get("seed"), min_seconds=min_s, duration_report=report, **extra)
+        report_ok = True
     except TypeError:                                   # 旧签名/测试桩：保持原样，不加下限
-        run_infer(unit["text"], unit.get("caption") or "", unit.get("cfg") or 3.0, out_wav, ship,
-                  seed=unit.get("seed"))
-    else:
+        try:
+            run_infer(unit["text"], unit.get("caption") or "", unit.get("cfg") or 3.0, out_wav,
+                      ship, seed=unit.get("seed"), min_seconds=min_s, duration_report=report)
+            report_ok = True
+        except TypeError:
+            run_infer(unit["text"], unit.get("caption") or "", unit.get("cfg") or 3.0, out_wav,
+                      ship, seed=unit.get("seed"))
+    if report_ok:
         try:
             with open(report, "r", encoding="utf8") as f:
                 floor = bool(json.load(f).get("floor"))
@@ -251,60 +273,231 @@ def _tail_profile(wave, sr):
         return TAIL_PROFILE_FAILED, TAIL_PROFILE_FAILED
 
 
-def _f0_median(wave, sr, voicing=0.5, lo_hz=70.0, hi_hz=450.0):
-    """自相关 F0 中位数（Hz）；无声段不计入，有效帧少于 5 个返回 None。
+# ---- 段尾残声（2026-12-17，两个引擎都生效）-------------------------------------
+# 现场（主目录 tests/output/tts-v5-scene-20261216/o/raw/L11_seed44_s0.wav）：话说完后静了
+# 0.86s，最后 0.12s 又冒出半声笑，没收住一直顶到文件末尾。规则（三条同时满足才裁）：
+#   ① 文件末尾还在出声：最后 40ms 峰值 > −40 dBFS；
+#   ② 这截声音短于 0.3s；
+#   ③ 它前面有 ≥ 0.4s 静音（最后 40ms 之前的连续静音）。
+# 正常句尾（文件末尾已经静下来）、长一点的气声/叹气（≥0.3s）、连续的说话（前面没有 0.4s 静音）
+# 都不满足，一个样本都不动。裁完在裁点前做 5ms 淡出，免得接零有台阶。
+TAIL_RESIDUE_FRAME_S = 0.01     # 判「有声/静音」的帧长，与 gap_shaper 的 10ms 窗同粒度
+TAIL_RESIDUE_DB = 40.0          # −40 dBFS
+TAIL_RESIDUE_PROBE_S = 0.04     # 末 40ms
+TAIL_RESIDUE_MAX_S = 0.30       # 残声短于这个才裁
+TAIL_RESIDUE_GAP_S = 0.40       # 残声前面至少静这么久
+TAIL_RESIDUE_FADE_S = 0.005     # 裁点前淡出
 
-    判据与 `tests/tts/probes/emotion_bench.f0_track` 一致（40ms 窗 / 10ms 步、归一化自相关峰
-    ≥ 0.5、比峰值低 40dB 的帧当无声）。自相关走 FFT：这段代码在生产里每句都要跑，
-    O(n²) 的 `np.correlate` 会把几秒的音频拖成秒级 CPU 开销，白占 GPU 队列。
+
+def _trim_tail_residue(wave, sr):
+    """裁掉文件末尾那截「静了很久之后又冒出来、还没说完就到文件末尾」的残声。
+
+    返回 `(处理后的波形, {"cut_s": 裁掉秒数, "peak_db": 末 40ms 峰值 dBFS})`；条件不满足或
+    量不出来一律原样返回、`cut_s=0`。这一步绝不抛异常（一段已经渲好的音频不能因此丢掉）。
+    """
+    info = {"cut_s": 0.0, "peak_db": None}
+    try:
+        import numpy as np
+        arr = np.asarray(wave, dtype="float32")
+        if sr <= 0 or arr.ndim == 0 or len(arr) == 0:
+            return wave, info
+        mono = _mono(arr)
+        n = len(mono)
+        probe = int(TAIL_RESIDUE_PROBE_S * sr)
+        if probe <= 0 or n < probe:
+            return wave, info
+        amp = float(np.abs(mono[-probe:]).max())
+        if amp <= 0:
+            return wave, info
+        db = 20.0 * float(np.log10(amp))
+        if db <= -TAIL_RESIDUE_DB:
+            return wave, info                     # 文件末尾已经静下来：不是残声
+        thr = 10.0 ** (-TAIL_RESIDUE_DB / 20.0)
+        win = max(1, int(TAIL_RESIDUE_FRAME_S * sr))
+        frames = max(1, int(np.ceil(n / float(win))))
+        padded = np.zeros(frames * win, dtype="float32")
+        padded[:n] = np.abs(mono)
+        loud = padded.reshape(frames, win).max(axis=1) > thr
+        if not loud[-1]:
+            return wave, info
+        k = frames - 1
+        while k >= 0 and loud[k]:
+            k -= 1
+        burst_start = (k + 1) * win
+        burst_s = (n - burst_start) / float(sr)
+        if burst_s >= TAIL_RESIDUE_MAX_S:
+            return wave, info                     # 不是「一截短残声」
+        g = k
+        while g >= 0 and not loud[g]:
+            g -= 1
+        gap_s = ((k + 1) - (g + 1)) * win / float(sr)
+        if gap_s < TAIL_RESIDUE_GAP_S:
+            return wave, info                     # 前面没有够长的静音：是连续的话
+        cut = int(burst_start)
+        out = np.array(arr[:cut], copy=True)
+        fade = min(int(TAIL_RESIDUE_FADE_S * sr), len(out))
+        if fade > 1:
+            ramp = np.linspace(1.0, 0.0, fade, dtype="float32")
+            if out.ndim > 1:
+                ramp = ramp[:, None]
+            out[-fade:] = out[-fade:] * ramp
+        info["cut_s"] = round((n - cut) / float(sr), 3)
+        info["peak_db"] = round(db, 1)
+        return out, info
+    except Exception:          # noqa: BLE001 - 裁残声失败只是不裁，不能被连累出声
+        return wave, info
+
+
+def _f0_track(mono_a, sr, voicing=0.5, lo_hz=70.0, hi_hz=450.0):
+    """逐帧 (f0_hz 或 None, rms)；40ms 窗 / 10ms 步、归一化自相关峰 ≥ voicing 才算有声。
+
+    判据与 `tests/tts/probes/emotion_bench.f0_track` 一致（比峰值低 40dB 的帧当无声）。
+    自相关走 FFT：这段代码在生产里每句都要跑，O(n²) 的 `np.correlate` 会把几秒的音频
+    拖成秒级 CPU 开销，白占 GPU 队列。
     """
     import numpy as np
-    a = _mono(wave)
     if sr <= 0 or hi_hz <= lo_hz:
-        return None
+        return []
     fl, hop = max(2, int(0.04 * sr)), max(1, int(0.01 * sr))
-    if len(a) <= fl:
-        return None
-    peak = float(np.abs(a).max())
+    if len(mono_a) <= fl:
+        return []
+    peak = float(np.abs(mono_a).max())
     if peak <= 0:
-        return None
+        return []
     silent = max(peak * 10 ** (-40.0 / 20.0), 1e-3)
     lo = max(1, int(sr / hi_hz))
     hi = min(fl, int(sr / lo_hz))
     if hi - lo < 2:
-        return None
+        return []
     nfft = 1
     while nfft < 2 * fl:
         nfft <<= 1
     out = []
-    for i in range(0, len(a) - fl, hop):
-        fr = a[i:i + fl]
-        if float(np.sqrt((fr ** 2).mean())) < silent:
+    for i in range(0, len(mono_a) - fl, hop):
+        fr = mono_a[i:i + fl]
+        rms = float(np.sqrt((fr ** 2).mean()))
+        if rms < silent:
             continue
         fr = fr - fr.mean()
         spec = np.fft.rfft(fr, nfft)
         ac = np.fft.irfft(spec * np.conj(spec), nfft)[:fl]
         if ac[0] <= 0:
+            out.append((None, rms))
             continue
         seg = ac[lo:hi] / ac[0]
         k = int(np.argmax(seg))
-        if seg[k] < voicing:
-            continue
-        out.append(sr / float(lo + k))
+        out.append((sr / float(lo + k) if seg[k] >= voicing else None, rms))
+    return out
+
+
+def _f0_median(wave, sr, voicing=0.5, lo_hz=70.0, hi_hz=450.0):
+    """自相关 F0 中位数（Hz）；无声段不计入，有效帧少于 5 个返回 None。"""
+    import numpy as np
+    out = [f0 for f0, _ in _f0_track(_mono(wave), sr, voicing, lo_hz, hi_hz) if f0 is not None]
     return float(np.median(out)) if len(out) >= 5 else None
 
 
-def _quality(sr, wave, ship):
+# ---- v5 的分段男声漂移（2026-12-17，`MALE_GUARD_MODE == "segment"` 时生效）---------
+# 判据照 tests/tts/eval/v5_scene_ab.py：≥0.3s 静音切段，每段 ≥0.5s 且有声比例 ≥0.15
+# （耳语/气声不算）的看段内 F0 中位，低于 260Hz 就算漂移。仍只查 MALE_GUARD_SHIPS。
+def _split_by_silence(wave, sr, min_gap=DRIFT_MIN_GAP_S):
+    """按 ≥`min_gap` 秒静音切段，返回 `[(t0, t1), ...]`（秒，只含有声的段）。
+
+    与 v5_scene_ab.split_by_silence 同一套判据（10ms 帧峰值；低于峰值 40dB 或低于 -55dBFS
+    算静音），这里只用 numpy、不依赖 librosa。
+    """
+    try:
+        import numpy as np
+        a = _mono(wave)
+        win = max(1, int(0.01 * sr)) if sr > 0 else 0
+        if win <= 0 or len(a) < win:
+            return []
+        n = len(a) // win
+        frames = np.abs(a[:n * win]).reshape(n, win).max(axis=1)
+        peak = float(frames.max())
+        if peak <= 0:
+            return []
+        thr = max(peak * 10 ** (-TAIL_VOICED_REL_DB / 20.0),
+                  10 ** (TAIL_VOICED_FLOOR_DB / 20.0))
+        loud = frames > thr
+        idx = np.flatnonzero(loud)
+        if not len(idx):
+            return []
+        spans, start, gap_run = [], int(idx[0]), 0
+        for i in range(int(idx[0]), n):
+            if loud[i]:
+                gap_run = 0
+                continue
+            gap_run += 1
+            if gap_run * 0.01 >= min_gap:
+                spans.append((start * win / float(sr), (i - gap_run + 1) * win / float(sr)))
+                nxt = np.flatnonzero(loud[i:])
+                if not len(nxt):
+                    return [sp for sp in spans if sp[1] > sp[0]]
+                start, gap_run = i + int(nxt[0]), 0
+        spans.append((start * win / float(sr), (int(idx[-1]) + 1) * win / float(sr)))
+        return [(a0, b0) for a0, b0 in spans if b0 - a0 > 0.05]
+    except Exception:          # noqa: BLE001 - 量不出来当没有段，不误判
+        return []
+
+
+def _segment_drift(wave, sr):
+    """v5 的分段漂移：返回 `(是否漂移, 诊断字符串或 None)`。
+
+    每段：时长 ≥ `DRIFT_MIN_SEG_S`、有声比例（有声帧/有声段内非静音帧）≥ `DRIFT_MIN_VOICED_RATIO`
+    才判 F0；F0 中位 < `MALE_F0_MAX_HZ` 算漂移。
+    """
+    try:
+        import numpy as np
+        a = _mono(wave)
+        stats = []
+        for t0, t1 in _split_by_silence(wave, sr):
+            i0, i1 = int(round(t0 * sr)), int(round(t1 * sr))
+            seg = a[i0:i1]
+            if len(seg) < int(DRIFT_MIN_SEG_S * sr):
+                continue
+            track = _f0_track(seg, sr)
+            if not track:
+                continue
+            voiced = [f0 for f0, _ in track if f0 is not None]
+            if len(voiced) / float(len(track)) < DRIFT_MIN_VOICED_RATIO:
+                continue
+            if len(voiced) < 5:
+                continue
+            f0 = float(np.median(voiced))
+            stats.append((t0, f0))
+        if not stats:
+            return False, None
+        drift = [s for s in stats if s[1] < MALE_F0_MAX_HZ]
+        note = "%d/%d段<%.0fHz" % (len(drift), len(stats), MALE_F0_MAX_HZ)
+        if drift:
+            worst = min(drift, key=lambda s: s[1])
+            note += "(min=%.0fHz@%.1fs)" % (worst[1], worst[0])
+        return bool(drift), note
+    except Exception:          # noqa: BLE001 - 量不出来不判漂移（不误伤正常句）
+        return False, None
+
+
+def _quality(sr, wave, ship, mode=None):
     """一段渲染结果的两项自检。`male` 只对 `MALE_GUARD_SHIPS` 里的船成立。
 
     2026-11-08：多带一份尾部包络（`tail_voiced_s`/`tail_sil_s`），供「尾巴太紧就重渲」判据用。
+    2026-12-17：`mode="segment"`（v5）时 `male` 改按段判（见 `_segment_drift`）；默认 "whole"
+    与 v4.1 原样一致（整句 F0 中位）。
     """
+    mode = MALE_GUARD_MODE if mode is None else mode
     tail_db = _tail_db(wave, sr)
     f0 = _f0_median(wave, sr)
     voiced_end, tail_sil = _tail_profile(wave, sr)
-    return dict(tail_db=tail_db, f0_hz=f0, tail_voiced_s=voiced_end, tail_sil_s=tail_sil,
-                male=bool(ship in MALE_GUARD_SHIPS and f0 is not None and f0 < MALE_F0_MAX_HZ),
-                clip=bool(tail_db is not None and tail_db > -TAIL_CLIP_DB))
+    q = dict(tail_db=tail_db, f0_hz=f0, tail_voiced_s=voiced_end, tail_sil_s=tail_sil,
+             male=bool(ship in MALE_GUARD_SHIPS and f0 is not None and f0 < MALE_F0_MAX_HZ),
+             clip=bool(tail_db is not None and tail_db > -TAIL_CLIP_DB))
+    if mode == "segment" and ship in MALE_GUARD_SHIPS:
+        drift, note = _segment_drift(wave, sr)
+        q["male"] = bool(drift)
+        if note:
+            q["drift"] = note
+    return q
 
 
 def _tail_tight(q):
@@ -370,11 +563,17 @@ def _quality_note(job, res):
     for i, t in enumerate(tries):
         flags = _bad_reasons(t)
         sil = t.get("tail_sil_s")
-        parts.append("try%d(seed=%s tail=%s f0=%s sil=%s%s)"
+        extra = ""
+        if t.get("drift"):
+            extra += " drift=%s" % t["drift"]          # 只在 v5 的分段口径下出现
+        cut = t.get("tail_cut_s")
+        if isinstance(cut, (int, float)) and cut > 0:
+            extra += " tail_cut=%.2fs" % cut
+        parts.append("try%d(seed=%s tail=%s f0=%s sil=%s%s)%s"
                      % (i + 1, t.get("seed"), _fmt_db(t.get("tail_db")),
                         _fmt_hz(t.get("f0_hz")),
                         "—" if not isinstance(sil, (int, float)) or sil < 0 else "%.2fs" % sil,
-                        " " + flags if flags else ""))
+                        " " + flags if flags else "", extra))
     note = "caption=%r cfg=%s %s picked=%s" % ((job.unit.get("caption") or "")[:40],
                                               job.unit.get("cfg"), " ".join(parts),
                                               res.get("picked"))
@@ -779,7 +978,11 @@ class RenderQueue:
                 # 合成腿可能返回 2 元组（老接口/测试桩）或 3 元组（多了「被时长下限抬过」标记）
                 sr, wave = got[0], got[1]
                 floor = got[2] if len(got) > 2 else None
+                # 2026-12-17：段尾残声（静了很久又冒出半声笑）在两个引擎都裁掉；裁完再自检，
+                # 免得残声被当成「截在响处」白重渲一次。
+                wave, trim = _trim_tail_residue(wave, sr)
                 q = _quality(sr, wave, ship)
+                q["tail_cut_s"] = trim["cut_s"]
                 tries.append(dict(q, seed=seed, sr=sr, wave=wave, floor=floor))
                 return tries[-1]
 
@@ -831,7 +1034,7 @@ class RenderQueue:
                     "synth_ms": int((time.monotonic() - _t_synth) * 1000),
                     "seed": best["seed"],
                     "quality": [{k: t.get(k) for k in ("seed", "tail_db", "f0_hz", "male", "clip",
-                                                       "tail_sil_s")}
+                                                       "tail_sil_s", "drift", "tail_cut_s")}
                                 for t in tries],
                     "picked": picked + 1, "rerender": reason,
                     "rerender_skipped": skipped,
@@ -954,6 +1157,10 @@ def _mount(app, path, endpoint, methods):
 
 
 TOKEN_COUNT = None       # 由服务进程注入真 tokenizer 计数（见 irodori_serve._token_count）；None = 不检查
+# token / 字数上限：默认是 v4.1 底模（max_text_len=256 含 BOS ⇒ 正文 255；200 字是队列自己的
+# 守卫）；v5 底模 max_text_len=1024，启动时由 irodori_serve 按引擎调大（`TOKEN_LIMIT`/`MAX_TEXT_CHARS`）。
+TOKEN_LIMIT = SP.TOKEN_LIMIT
+MAX_TEXT_CHARS = 200
 
 # ---- 实验用自由描述（caption_mode="free"）----------------------------------------
 # 生产为什么要白名单：**为音质**，不是为安全（后端只听 127.0.0.1，网关也不会发这个字段）。
@@ -1016,8 +1223,11 @@ def _check_unit(u, i, plan_version=2):
     for k in ("unit_id", "text", "caption", "family"):
         if not isinstance(u.get(k), str) or not u[k].strip():
             return "unit[%d] 计划不可信：%s 必须是非空字符串" % (i, k)
-    if len(u["text"]) > 200:
+    if len(u["text"]) > MAX_TEXT_CHARS:
         return "unit[%d] text 过长（%d 字符）" % (i, len(u["text"]))
+    tagged = u.get("text_tagged")      # 2026-12-17：可选的带标签文本（v5 念它；v4.1 忽略）
+    if tagged is not None and not isinstance(tagged, str):
+        return "unit[%d] text_tagged 必须是字符串：%r" % (i, type(tagged).__name__)
     if TOKEN_COUNT is not None:
         # astra-3 §2.3.4：200 字符只是队列自己的守卫，**底模真正吃的是 token**（256 含 BOS）。
         # 超预算时模型会**静默右截断**（尾部条件整句丢失）—— 这里宁可显式失败，也不假装成功。
@@ -1028,9 +1238,9 @@ def _check_unit(u, i, plan_version=2):
             # 静默右截断（尾部条件整句丢失）。宁可显式失败（Sol 第 6 轮第二反例）。
             return ("unit[%d] token 计数失败（%s: %s）：无法确认预算，拒绝放行"
                     % (i, type(e).__name__, str(e)[:80]))
-        if n is not None and n > SP.TOKEN_LIMIT:
+        if n is not None and n > TOKEN_LIMIT:
             return ("unit[%d] text 超 token 预算（%d > %d）：模型会静默截断，"
-                    "请先按句界切开再送" % (i, n, SP.TOKEN_LIMIT))
+                    "请先按句界切开再送" % (i, n, TOKEN_LIMIT))
     sd = u.get("seed")            # 可选：听测/实验用的配对随机种子（astra-3 §4.1）；生产默认不带
     if sd is not None and (isinstance(sd, bool) or not isinstance(sd, int)
                            or not 0 <= sd <= 2 ** 31 - 1):
