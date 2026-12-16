@@ -8,7 +8,10 @@
            时长 1.0，`ja_tagged` + `style_en`。下面每项只改一处（14 句全跑）：
            text 4 / text 5 / tag 3 / tag 7 / style 3 / LoRA 第 300 步 / 不挂 LoRA（嵌入照挂）/
            时长 1.1 / `style_ja`；另加轻声组 `ja_tagged_simple`（只 S01–S06）、转换组
-           `ja_tagged_graded`（只 T01–T06）。约 456 条。
+           `ja_tagged_graded`（只 T01–T06）。67 收尾复核（47/48/49）加了两个叠加组合
+`text5_graded`（cfg_text 5 + ja_tagged_graded，只 T）与 `text5_simple`（cfg_text 5 +
+ja_tagged_simple，只 S），各改两处、`STACKED` 单独放行；另改正两处判定口径（音素编辑距离、
+静音按条数比 B0），见 TEXT_PHONEME / conversion_bad。
 
 渲染走生产的 `tts/irodori/engine_v5.py`（同一份 `config` / `request_kwargs` / `run_infer`，
 模型只加载一次，换组合只换配置：`run_infer(..., cfg=...)`）。听写/归一化/分段/F0/相似度
@@ -34,6 +37,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -46,6 +50,7 @@ OUT = Path(r"D:\AI\Wife\tests\output\tts-v5-tune-20261217")
 DATA = REPO / "tests" / "tts" / "data" / "v5_tune_lines.json"
 V5_ROOT = Path(os.environ.get("ALBION_IRODORI_V5") or r"D:\AI\Wife\tts\irodori-v5")
 EAR_PY = Path(r"D:\AI\Wife\ear\.venv\Scripts\python.exe")
+G2P_PY = Path(os.environ.get("ALBION_G2P_PY") or r"D:\AI\Wife\tts\GPT-sovits\runtime\python.exe")
 WHISPER = "large-v3"
 WHISPER_THREADS = 14
 
@@ -89,16 +94,26 @@ COMBOS = [
     combo("style_ja", style="style_ja"),
     combo("S_simple", text="ja_tagged_simple", lines="S"),
     combo("T_graded", text="ja_tagged_graded", lines="T"),
+    # 67 收尾复核（新种子 47/48/49）用的叠加组合：两处改动（cfg_text 5 + 对应文本字段），
+    # 「一次只改一处」自检对这两个单独放行（见 STACKED），别的组合照旧不许改两处。
+    combo("text5_graded", {"ALBION_V5_CFG_TEXT": "5"}, text="ja_tagged_graded", lines="T"),
+    combo("text5_simple", {"ALBION_V5_CFG_TEXT": "5"}, text="ja_tagged_simple", lines="S"),
 ]
 COMBO_BY_ID = {c["id"]: c for c in COMBOS}
 BASE_ID = "B0"
+STACKED = {"text5_graded": {"text_field", "ALBION_V5_CFG_TEXT"},
+           "text5_simple": {"text_field", "ALBION_V5_CFG_TEXT"}}
 
 # 平手时「离 B0 最近」的先后（开跑前定好：先按任务书的「style_ja 优先」，再按参数改动幅度）
 TIE_ORDER = ("style_ja", "dur11", "text4", "text5", "tag3", "tag7", "style3",
              "lora300", "nolora", "S_simple", "T_graded", BASE_ID)
 TIE_TOL = 0.3                # 每句错字差不到 0.3 算平手
 HARM_TOL = 0.3               # 全局参数害到别的组：比 B0 每句多 0.3 以上就不选
-MAX_SIL_S = 1.2              # 转换组：整条里最长句内静音 > 1.2s 记坏
+MAX_SIL_S = 1.2              # 转换组：整条里最长句内静音 > 1.2s 记「超线」
+# 67 收尾改正：静音不再用「18 条里最长那条 > 1.2s 就淘汰整个组合」（连 B0 自己都过不了），
+# 改成数「> 1.2s 的条数/总数」，转换组淘汰 = 比 B0 多出 2 条/18 条以上（即严格 > 2 条；
+# B0 自己 1/18 ⇒ ≥4/18 才淘汰）。dur11 是 9/18，不选它的理由变成数字而不是一条绝对线。
+SIL_EXCESS_LINES = 2
 PREDICT_IDS = ("T03", "T04", "S06")
 PREDICT_LIMIT_S = 15.0
 
@@ -130,18 +145,24 @@ def combo_changes(c):
 
 
 def check_combos(combos=COMBOS):
-    """组合清单必须与任务书一致：12 个、每个只改一处、S/T 专用组合只改文本字段。"""
+    """组合清单必须与任务书一致：14 个（12 个原组合 + 2 个复核用的叠加组合）、
+    每个只改一处、S/T 专用组合只改文本字段（两个叠加组合单独放行：正好两处）。"""
     problems = []
     ids = [c["id"] for c in combos]
     if len(ids) != len(set(ids)):
         problems.append("组合 id 有重复")
-    if len(combos) != 12:
-        problems.append("组合数 %d != 12" % len(combos))
+    if len(combos) != 14:
+        problems.append("组合数 %d != 14" % len(combos))
     for c in combos:
         changes = combo_changes(c)
         if c["id"] == BASE_ID:
             if changes:
                 problems.append("B0 不许有改动：%s" % changes)
+            continue
+        if c["id"] in STACKED:
+            if {k for k, _ in changes} != STACKED[c["id"]]:
+                problems.append("%s 只许改 %s：%s"
+                                % (c["id"], sorted(STACKED[c["id"]]), changes))
             continue
         if len(changes) != 1:
             problems.append("%s 改了 %d 处（规则是一次只改一处）：%s"
@@ -155,7 +176,7 @@ def check_combos(combos=COMBOS):
 
 
 def plan_samples(combos=COMBOS, lines=None, seeds=SEEDS):
-    """展开要渲的样本：[(组合, 句, 种子)]，并核对条数（10×14×3 + 6×3 + 6×3 = 456）。"""
+    """展开要渲的样本：[(组合, 句, 种子)]，并核对条数（10×14×3 + 4×6×3 = 492）。"""
     if lines is None:
         lines, _ = load_lines()
     out = []
@@ -167,19 +188,79 @@ def plan_samples(combos=COMBOS, lines=None, seeds=SEEDS):
     return out
 
 
-def check_plan(total=456):
+def check_plan(total=492):
     n = len(plan_samples())
     return [] if n == total else ["样本数 %d != %d" % (n, total)]
 
 
 # ---------------------------------------------------------------- 判定规则（纯函数，自检可测）
 
-def sentence_error(measured):
-    """一条样音归一化后的错字数 = 漏字 + 多字；量不出来算 None。"""
-    norm = measured.get("norm") or {}
-    if norm.get("missing") is None or norm.get("extra") is None:
+PUNCT_RE = re.compile(r"[、。！？…!?,\.\s「」・]+")
+G2P_SNIPPET = r'''
+import json, sys
+import pyopenjtalk
+texts = json.load(sys.stdin)
+out = {}
+for t in texts:
+    g = pyopenjtalk.g2p(t, kana=False).split()
+    out[t] = [x.lower() for x in g if x not in ("pau", "sil")]
+json.dump(out, sys.stdout)
+'''
+
+
+def kana_text(text):
+    """标点统一成一个停顿（与主脑参考实现同一处替换；g2p 出来的 pau 反正会被丢掉）。"""
+    return PUNCT_RE.sub("、", text or "")
+
+
+def edit_distance(a, b):
+    """音素序列的编辑距离（Levenshtein）。"""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[-1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def g2p_batch(texts):
+    """用 GPT-sovits 的 python（只有它有 pyopenjtalk）一次子进程批量转音素：{统一标点后的文本: 音素}。
+
+    不往任何 venv 装新包，所以只借它的解释器；输入输出都是 ASCII JSON，不受中文代码页影响。
+    """
+    norm = sorted({kana_text(t) for t in texts if t})
+    if not norm:
+        return {}
+    if not G2P_PY.is_file():
+        raise RuntimeError("找不到有 pyopenjtalk 的解释器：%s（可用 ALBION_G2P_PY 指定）" % G2P_PY)
+    proc = subprocess.run([str(G2P_PY), "-c", G2P_SNIPPET],
+                          input=json.dumps(norm, ensure_ascii=True),
+                          capture_output=True, text=True, encoding="utf-8", timeout=900)
+    if proc.returncode != 0:
+        raise RuntimeError("g2p 子进程失败：%s" % (proc.stderr or "")[-400:])
+    return json.loads(proc.stdout)
+
+
+def phoneme_distances(pairs, phones=None):
+    """pairs = [(参考台词, 听写)] → 每条的「音素编辑距离」；phones 可传入已算好的 g2p 表。"""
+    if phones is None:
+        phones = g2p_batch([t for p in pairs for t in p])
+    return [edit_distance(phones.get(kana_text(a)) or [], phones.get(kana_text(b)) or [])
+            for a, b in pairs]
+
+
+def sentence_error(measured, phones, ref_text):
+    """一条样音按音素算的错字数 = 参考台词的音素 vs 听写音素的编辑距离；没听写算 None。
+
+    67 收尾改正：旧口径是「归一化后漏字 + 多字」，4–5 字/句几乎全是写法差异
+    （体中/体じゅう、一桁/ひと桁、不甲斐/ふがい），平静组每个组合都是 2.50；转成音素后
+    这些词距离是 0，才看得出真咬字。
+    """
+    asr = (measured.get("asr") or {}).get("asr")
+    if not asr:
         return None
-    return int(norm["missing"]) + int(norm["extra"])
+    return phoneme_distances([(ref_text, asr)], phones)[0]
 
 
 def sample_passed(verdict):
@@ -201,9 +282,10 @@ def max_intra_silence(measured):
 
 
 def group_stats(rows):
-    """一组样本的汇总：每句平均错字、过关率、相似度中位、平均时长、最长句内静音。
+    """一组样本的汇总：每句平均音素错、过关率、相似度中位、平均时长、静音超线条数。
 
     rows = [{"error","passed","sims","dur","max_sil"}…]
+    `sil_over` / `sil_n` = 句内最长静音 > 1.2s 的条数 / 有静音数据的条数（转换组按这个比）。
     """
     errs = [r["error"] for r in rows if r.get("error") is not None]
     sims = [s for r in rows for s in (r.get("sims") or []) if s is not None]
@@ -218,6 +300,8 @@ def group_stats(rows):
         "sim_median": round(sorted(sims)[len(sims) // 2], 3) if sims else None,
         "mean_dur": round(sum(durs) / len(durs), 2) if durs else None,
         "max_sil": round(max(sils), 2) if sils else 0.0,
+        "sil_over": sum(1 for v in sils if v > MAX_SIL_S),
+        "sil_n": len(sils),
     }
 
 
@@ -271,16 +355,26 @@ def harms_others(cid, stats):
 
 
 def conversion_bad(cid, stats):
-    """转换组只筛坏的：错字多 0.3 以上、相似度过关率变差、或句内最长静音 > 1.2s。"""
+    """转换组只筛坏的：音素错比 B0 多 0.3 字以上、过关率变差、或静音超线条数远超 B0。
+
+    静音不是「18 条里最长那条 > 1.2s 就淘汰整个组合」（那条连 B0 自己都过不了、把 dur11 和
+    几乎所有组合一起扫掉），而是按条数和 B0 比：超线条数比 B0 多 2 条以上（严格 >2，B0 1/18
+    ⇒ ≥4/18）才淘汰。没数据的组合（只跑复核种子的叠加组合）不算坏。
+    """
     why = []
     st, b0 = stats.get((cid, "T")) or {}, stats.get((BASE_ID, "T")) or {}
+    if not st:
+        return why
     if st.get("mean_error") is not None and b0.get("mean_error") is not None:
         if st["mean_error"] - b0["mean_error"] > HARM_TOL:
             why.append("每句多 %.2f 字" % (st["mean_error"] - b0["mean_error"]))
     if st.get("pass_rate", 0) < b0.get("pass_rate", 0):
         why.append("过关率 %.3f < B0 %.3f" % (st.get("pass_rate", 0), b0.get("pass_rate", 0)))
-    if st.get("max_sil", 0) > MAX_SIL_S:
-        why.append("句内最长静音 %.2fs > %.1fs" % (st["max_sil"], MAX_SIL_S))
+    over, b0_over = st.get("sil_over"), b0.get("sil_over")
+    if over is not None and b0_over is not None and over - b0_over > SIL_EXCESS_LINES:
+        why.append("句内静音 > %.1fs 的 %d/%d 条，比 B0 %d/%d 多 %d 条（> %d 条就淘汰）"
+                   % (MAX_SIL_S, over, st.get("sil_n", 0), b0_over, b0.get("sil_n", 0),
+                      over - b0_over, SIL_EXCESS_LINES))
     return why
 
 
@@ -561,7 +655,7 @@ def build_summary():
             "seed": row["seed"], "phase": "review" if row["seed"] in REVIEW_SEEDS else "main",
             "wav": row["wav"], "dur": row.get("dur_s"),
             "wall": row.get("wall_s"),
-            "error": sentence_error(verdict),
+            "error": None,
             "passed": sample_passed(verdict),
             "why": verdict.get("why") or [],
             "asr": (verdict.get("asr") or {}).get("asr"),
@@ -571,6 +665,11 @@ def build_summary():
             "f0": [c.get("f0_median") for c in verdict.get("chunks") or []],
             "tags": bool([w for w in verdict.get("why") or [] if "标签" in w or "尖括号" in w]),
         })
+    # 错字数：音素编辑距离（一次子进程批量 g2p，参考台词 vs 听写），没听写的留 None
+    pairs = [(s, by_id[s["line"]]["ja_plain"], s["asr"]) for s in samples if s.get("asr")]
+    phones = g2p_batch([t for _, ref, hyp in pairs for t in (ref, hyp)])
+    for s, ref, hyp in pairs:
+        s["error"] = phoneme_distances([(ref, hyp)], phones)[0]
     combos = [c["id"] for c in COMBOS if any(s["combo"] == c["id"] for s in samples)]
     main = [s for s in samples if s["phase"] == "main"]
     stats, per_line = {}, {}
@@ -606,22 +705,26 @@ def run_report(args):
         print("[report] 没有测量结果（先跑 --judge）", file=sys.stderr)
         return 2
 
-    # ---- 轻声组选择
-    whisper_ids = [c for c in combos if COMBO_BY_ID[c]["lines"] in ("all", "S")]
-    b0_s = stats_map.get((BASE_ID, "S")) or {}
-    stats_s = {c: stats_map.get((c, "S")) for c in whisper_ids}
-    whisper = pick_whisper(whisper_ids, {(c): v for c, v in stats_s.items() if v}, b0_s)
-    chosen = whisper["chosen"]
-    harm = harms_others(chosen, stats_map) if chosen != BASE_ID else []
-    if harm:
-        whisper["fallback_b0"] = "选中的 %s 害了别的组：%s" % (chosen, "；".join(harm))
-        chosen = BASE_ID
-    # ---- 转换组筛坏
+    # ---- 转换组筛坏（先算：轻声组的候选要排除这里被淘汰的全局参数组合；只改文本的不受约束）
     conv = {}
     for cid in [c for c in combos if COMBO_BY_ID[c]["lines"] in ("all", "T") and c != BASE_ID]:
         why = conversion_bad(cid, stats_map)
         if why:
             conv[cid] = why
+    excluded_global = sorted(c for c in conv if COMBO_BY_ID[c]["lines"] == "all")
+
+    # ---- 轻声组选择
+    whisper_ids = [c for c in combos
+                   if COMBO_BY_ID[c]["lines"] in ("all", "S") and c not in conv]
+    b0_s = stats_map.get((BASE_ID, "S")) or {}
+    stats_s = {c: stats_map.get((c, "S")) for c in whisper_ids}
+    whisper = pick_whisper(whisper_ids, {(c): v for c, v in stats_s.items() if v}, b0_s)
+    whisper["excluded_global"] = excluded_global
+    chosen = whisper["chosen"]
+    harm = harms_others(chosen, stats_map) if chosen != BASE_ID else []
+    if harm:
+        whisper["fallback_b0"] = "选中的 %s 害了别的组：%s" % (chosen, "；".join(harm))
+        chosen = BASE_ID
 
     # ---- 复核（若初选不是 B0 且已经渲了 47/48/49）
     review = None
@@ -649,7 +752,7 @@ def run_report(args):
 
 
 def review_compare(chosen, samples, per_line, summary):
-    """复核：新种子 47/48/49 上 选中组合 vs B0 的 S 组每句错字（没渲就返回 None）。"""
+    """复核：新种子 47/48/49 上 选中组合 vs B0 的 S 组每句音素错（没渲就返回 None）。"""
     by = {}
     for s in samples:
         if s.get("phase") == "review" and s["group"] == "S" and s["combo"] in (chosen, BASE_ID):
@@ -658,6 +761,7 @@ def review_compare(chosen, samples, per_line, summary):
         return None
     err = {k: (round(sum(v) / len(v), 3) if v else None) for k, v in by.items()}
     return {"seeds": list(REVIEW_SEEDS), "mean_error": err,
+            "n": {k: len(v) for k, v in by.items()},
             "decision": review_decision(err[chosen], err[BASE_ID])}
 
 
@@ -676,11 +780,13 @@ def render_report_md(summary, whisper, chosen, final, conv, review, meta, judge_
                 ("；**超过 %.0fs 只记录、未改台词**" % PREDICT_LIMIT_S)
                 if meta.get("predict_over_limit") else ""))
     L.append("- 过关 = 每段 F0 中位 ≥ %.0f Hz、≥2 s 段相似度 ≥ %.2f、不念出标签（耳语句 %s："
-             "F0/相似度不套）；错字数 = 归一化后漏字+多字。"
+             "F0/相似度不套）；错字数 = **音素编辑距离**（`pyopenjtalk.g2p(kana=False)`，"
+             "标点统一成停顿、去 pau/sil、小写；参考台词 vs 听写）。"
              % (260.0, 0.6, "/".join(("L10", "S02"))))
     L.append("")
     L.append("## 组合总表（每组各自统计；样本数写明）\n")
-    headers = ["组合", "组", "n", "每句错字", "过关率", "相似度中位", "平均时长 s", "最长静音 s"]
+    headers = ["组合", "组", "n", "每句音素错", "过关率", "相似度中位", "平均时长 s",
+               "最长静音 s", "静音>%.1fs 条数" % MAX_SIL_S]
     rows = []
     for cid in combos:
         for grp in GROUPS:
@@ -689,15 +795,18 @@ def render_report_md(summary, whisper, chosen, final, conv, review, meta, judge_
                 continue
             rows.append([cid, grp, st["n"], _fmt(st["mean_error"], 2), _fmt(st["pass_rate"], 3),
                          _fmt(st["sim_median"], 3), _fmt(st["mean_dur"], 2),
-                         _fmt(st["max_sil"], 2)])
+                         _fmt(st["max_sil"], 2),
+                         "%d/%d" % (st.get("sil_over", 0), st.get("sil_n", 0))])
     L.append(_table(rows, headers))
     L.append("")
     L.append("## 轻声组（S01–S06）\n")
-    L.append("- 候选：%s（B0 之后只改一处；另有 `ja_tagged_simple` 只改文本）。" %
+    L.append("- 全局参数在转换组被淘汰的（轻声组候选先排除这些）：%s"
+             % (", ".join(whisper.get("excluded_global") or []) or "无"))
+    L.append("- 候选：%s（B0 之后只改一处；另有 `ja_tagged_simple` 只改文本，不受全局淘汰约束）。" %
              ", ".join(whisper.get("tied") or []))
-    L.append("- 选法：先过关率不低于 B0，再取每句错字最少；差 < %.1f 字算平手，按预定的「离 B0 最近」"
-             "顺序取（style_ja 优先）。" % TIE_TOL)
-    L.append("- **初选：%s**（每句错字 %s）；平手集合：%s"
+    L.append("- 选法：先过关率不低于 B0，再取每句音素错最少；差 < %.1f 字算平手，按预定的「离 B0 最近」"
+             "顺序取。" % TIE_TOL)
+    L.append("- **初选：%s**（每句音素错 %s）；平手集合：%s"
              % (chosen, _fmt(whisper.get("mean_error"), 2), ", ".join(whisper.get("tied") or [])))
     for cid, why in sorted((whisper.get("rejected") or {}).items()):
         L.append("  - %s 被排除：%s" % (cid, why))
@@ -721,15 +830,14 @@ def render_report_md(summary, whisper, chosen, final, conv, review, meta, judge_
     left = [c for c in combos if COMBO_BY_ID[c]["lines"] in ("all", "T") and c != BASE_ID and c not in conv]
     L.append("- 剩下（如实列出，听感由用户定）：%s" % (", ".join(left) or "无"))
     b0_t = stats_map.get((BASE_ID, "T")) or {}
-    if (b0_t.get("max_sil") or 0) > MAX_SIL_S:
-        L.append("- 注意：B0 自己在 T 组的句内最长静音就有 %.2fs（已过 %.1fs 线）；这条是绝对线，"
-                 "所以除 `nolora`（无 LoRA、语速更紧）外几乎所有组合都会被它扫掉，筛掉面偏大。"
-                 % (b0_t["max_sil"], MAX_SIL_S))
-    L.append("- 说明：错字数主要来自听写的**写法差异**（汉字↔假名，如 体中/体じゅう、"
-             "クタクタ/くたくた、不甲斐/ふがい），归一化表（`v5_scene_ab.ORTHO`）里没有这些词，"
-             "不等于没念清；要看咬字糊不糊请结合听感。")
+    L.append("- 静音：按「> %.1fs 的条数」和 B0 比，比 B0 多 %d 条以上（B0 %d/%d ⇒ ≥%d/%d）才淘汰；"
+             "旧口径是「18 条里最长那条超线就淘汰整个组合」，连 B0 自己都过不了。"
+             % (MAX_SIL_S, SIL_EXCESS_LINES, b0_t.get("sil_over", 0), b0_t.get("sil_n", 0),
+                b0_t.get("sil_over", 0) + SIL_EXCESS_LINES + 1, b0_t.get("sil_n", 0)))
+    L.append("- 说明：音素编辑距离也会把「真念错/漏念」算进去；写法差异（体中/体じゅう、"
+             "一桁/ひと桁、不甲斐/ふがい）转音素后距离是 0，旧口径里这些才是 4–5 字/句的来源。")
     L.append("")
-    L.append("## 错字最多 5 条（B0 与选中组合）\n")
+    L.append("## 音素错最多的 5 条（B0 与最终组合）\n")
     for cid in [BASE_ID] + ([final] if final != BASE_ID else []):
         sel = [s for s in samples
                if s["combo"] == cid and s.get("phase") == "main" and s.get("error") is not None]
@@ -739,7 +847,7 @@ def render_report_md(summary, whisper, chosen, final, conv, review, meta, judge_
                           (s["asr"] or "").replace("|", "/")[:90],
                           (summary["lines"][s["line"]]["ja_plain"] or "").replace("|", "/")[:90]]
                          for s in sel[:5]],
-                        ["句 种子", "错字", "组", "听写", "台词"]))
+                        ["句 种子", "音素错", "组", "听写", "台词"]))
         L.append("")
     return "\n".join(L)
 
@@ -756,6 +864,17 @@ def run_selftest(args):
         problems.append("组合自检抓不住「一次改两处」")
     if not any("组合数" in p for p in check_combos(COMBOS[:5])):
         problems.append("组合自检抓不住「组合数不对」")
+    # 叠加组合（text5_graded / text5_simple）：「一次只改一处」对它们单独放行，改错的那一处要抓住
+    ok_stack = [combo("text5_simple", {"ALBION_V5_CFG_TEXT": "5"},
+                      text="ja_tagged_simple", lines="S")]
+    if [p for p in check_combos(ok_stack) if "组合数" not in p]:
+        problems.append("叠加组合被「一次只改一处」误伤：%s" % check_combos(ok_stack))
+    bad_stack = [combo("text5_simple", {"ALBION_V5_CFG_TAG": "5"},
+                       text="ja_tagged_simple", lines="S")]
+    if not any("只许改" in p for p in check_combos(bad_stack)):
+        problems.append("叠加组合自检抓不住「改错了那一处」")
+    if not any("改了 2 处" in p for p in check_combos(bad)):
+        problems.append("组合自检抓不住「一次改两处」")
 
     # 规则：平手取离 B0 最近的（style_ja 优先）
     st = {
@@ -782,17 +901,51 @@ def run_selftest(args):
         problems.append("全局规则抓不住「平静句每句多 0.4 字」")
     if harms_others("style_ja", sm):
         problems.append("全局规则误判了没害别的组的组合")
-    # 转换组筛坏
-    sm2 = {("B0", "T"): {"mean_error": 2.0, "pass_rate": 0.9, "max_sil": 0.5},
-           ("tag3", "T"): {"mean_error": 2.1, "pass_rate": 0.9, "max_sil": 0.5},
-           ("tag7", "T"): {"mean_error": 2.0, "pass_rate": 0.9, "max_sil": 1.3},
-           ("text5", "T"): {"mean_error": 2.0, "pass_rate": 0.8, "max_sil": 0.5}}
+    # 转换组筛坏（静音按条数比 B0：B0 1/18，多 2 条以内不筛，≥4/18 才筛）
+    sm2 = {("B0", "T"): {"mean_error": 2.0, "pass_rate": 0.9, "sil_over": 1, "sil_n": 18,
+                         "max_sil": 1.28},
+           ("tag3", "T"): {"mean_error": 2.1, "pass_rate": 0.9, "sil_over": 3, "sil_n": 18,
+                           "max_sil": 1.42},
+           ("tag7", "T"): {"mean_error": 2.0, "pass_rate": 0.9, "sil_over": 4, "sil_n": 18,
+                           "max_sil": 1.38},
+           ("text5", "T"): {"mean_error": 2.0, "pass_rate": 0.8, "sil_over": 2, "sil_n": 18,
+                            "max_sil": 1.38}}
     if conversion_bad("tag3", sm2):
-        problems.append("转换组误筛：多 0.1 字不该算坏")
+        problems.append("转换组误筛：多 0.1 字、超线 3/18 对 B0 1/18（多 2 条）不该算坏")
     if not conversion_bad("tag7", sm2):
-        problems.append("转换组抓不住「句内静音 1.3s」")
+        problems.append("转换组抓不住「超线 4/18 对 B0 1/18（多 3 条）」")
     if not conversion_bad("text5", sm2):
         problems.append("转换组抓不住「过关率变差」")
+    # 旧口径（18 条里最长那条超 1.2s 就淘汰整个组合）不许复活：B0 自己 max_sil=1.28 也不该被筛
+    if conversion_bad(BASE_ID, sm2):
+        problems.append("旧的绝对静音线复活了（B0 自己被自己筛掉）")
+    # 没有数据的组合（只跑复核种子的叠加组合）不算坏
+    if conversion_bad("text5_graded", sm2):
+        problems.append("没数据的组合被当成坏的")
+
+    # 音素编辑距离（67 收尾改正）：标点统一、去 pau/sil、小写、Levenshtein
+    if kana_text("本当に、美味しい！") != "本当に、美味しい、":
+        problems.append("标点没统一成停顿：%r" % kana_text("本当に、美味しい！"))
+    if edit_distance([], []) != 0 or edit_distance(["a", "b"], ["a", "b"]) != 0:
+        problems.append("音素编辑距离：相同序列不是 0")
+    if edit_distance(["a", "b", "c"], ["a", "c"]) != 1:
+        problems.append("音素编辑距离：删一个音素不是 1")
+    stub = {"本当に、美味しい、": ["h", "o", "n", "t", "o", "o"],
+            "ほんとうに、おいしい": ["h", "o", "n", "t", "o", "o"]}
+    if phoneme_distances([("本当に、美味しい！", "ほんとうに、おいしい")], stub) != [0]:
+        problems.append("音素编辑距离：同音写法不同不是 0")
+    if sentence_error({"asr": {"asr": ""}}, stub, "本当に、美味しい！") is not None:
+        problems.append("没有听写时应算 None")
+    # 真调 pyopenjtalk（借 GPT-sovits 的解释器，只读、不装包）：写法不同→0、真念错→>0
+    if G2P_PY.is_file():
+        pairs = [("本当に美味しい", "ほんとうにおいしい"), ("泣かないって", "仲のいって")]
+        got = phoneme_distances(pairs)
+        if got[0] != 0:
+            problems.append("音素距离把同音写法算成错字：%s" % got[0])
+        if got[1] < 1:
+            problems.append("音素距离没抓住真念错：%s" % got[1])
+    else:
+        problems.append("找不到 pyopenjtalk 的解释器：%s" % G2P_PY)
     # 复核方向
     if review_decision(2.0, 1.5)["keep"]:
         problems.append("复核规则：选中比 B0 差时应回到 B0")
