@@ -1,0 +1,72 @@
+{
+ "name": "v5_ab_20261216",
+ "created": "2026-12-16",
+ "notes": [
+  "v5 情感句内标签 A/B/C/D 听测材料：8 句 × 4 臂 × 2 seed = 64 条。",
+  "A = 生产 v4.1（:9889，free caption + cfg 3.0）；B = v5 无标签；C = v5 带标签（cfg-scale-speaker 5）；D = v5 带标签（cfg-scale-speaker 3）。",
+  "tagged 去掉标签后必须逐字等于 plain（v5_ab.py --selftest 会检查）。",
+  "turn 是测量用的语气转折点：plain_after 在 plain 里的起点，tagged_after 在 tagged 里的起点；两者口语字数位置应当一致。"
+ ],
+ "seeds": [11, 22],
+ "ref_wavs": ["004.wav", "016.wav", "019.wav", "021.wav", "022.wav", "071.wav"],
+ "ref_excluded_valid": ["002.wav", "024.wav", "037.wav", "039.wav", "070.wav"],
+ "sentences": [
+  {
+   "id": 1,
+   "scene": "gen",
+   "plain": "おかえりなさい、指揮官。今日も一日、お疲れさまでした。",
+   "tagged": "[gentle, warm]おかえりなさい、指揮官。[soft inhalation]今日も一日、お疲れさまでした。",
+   "turn": {"plain_after": "今日も一日", "tagged_after": "[soft inhalation]今日も一日"}
+  },
+  {
+   "id": 2,
+   "scene": "exc",
+   "plain": "見てください、指揮官！ついに完成したんです！……あ、す、すみません、はしゃいでしまって。",
+   "tagged": "[cheerful, excited]見てください、指揮官！<emphasis>ついに</emphasis>完成したんです！[soft gasp][shy, hesitant]……あ、す、すみません、はしゃいでしまって。",
+   "turn": {"plain_after": "……あ、す、すみません", "tagged_after": "[soft gasp][shy, hesitant]……あ、す、すみません"}
+  },
+  {
+   "id": 3,
+   "scene": "whi",
+   "plain": "実は、内緒なんですけど……今夜、指揮官のためにケーキを焼いたんです。",
+   "tagged": "[playful, gentle]実は、内緒なんですけど……<whisper>今夜、指揮官のためにケーキを焼いたんです。</whisper>",
+   "turn": {"plain_after": "今夜", "tagged_after": "<whisper>今夜"},
+   "whisper_segment": true
+  },
+  {
+   "id": 4,
+   "scene": "cry",
+   "plain": "大丈夫です、アルビオンは平気ですから。……本当は、少しだけ、寂しかったです。",
+   "tagged": "[calm, composed]大丈夫です、アルビオンは平気ですから。[shaky inhalation][tearful, trembling]……本当は、少しだけ、寂しかったです。",
+   "turn": {"plain_after": "……本当は", "tagged_after": "[shaky inhalation][tearful, trembling]……本当は"}
+  },
+  {
+   "id": 5,
+   "scene": "ang",
+   "plain": "もう、指揮官！また徹夜したんですか？体を壊したら、どうするんですか。",
+   "tagged": "[pouting, scolding]もう、指揮官！<emphasis>また</emphasis>徹夜したんですか？[soft sigh][worried, gentle]体を壊したら、どうするんですか。",
+   "turn": {"plain_after": "体を壊したら", "tagged_after": "[soft sigh][worried, gentle]体を壊したら"}
+  },
+  {
+   "id": 6,
+   "scene": "coq",
+   "plain": "ふふっ、指揮官ったら、寝癖がついていますよ。",
+   "tagged": "[soft giggle][playful, teasing]ふふっ、指揮官ったら、寝癖がついていますよ。",
+   "turn": null
+  },
+  {
+   "id": 7,
+   "scene": "neutral",
+   "plain": "ん……もうこんな時間ですか。指揮官、そろそろ休みましょうか。",
+   "tagged": "[sleepy, soft]ん……<slow>もうこんな時間ですか。</slow>指揮官、そろそろ休みましょうか。",
+   "turn": null
+  },
+  {
+   "id": 8,
+   "scene": "exc",
+   "plain": "えっ、指揮官！？……よかった、無事だったんですね。",
+   "tagged": "[sharp gasp][startled]えっ、指揮官！？[relieved sigh][relieved, soft]……よかった、無事だったんですね。",
+   "turn": {"plain_after": "……よかった", "tagged_after": "[relieved sigh][relieved, soft]……よかった"}
+  }
+ ]
+}
