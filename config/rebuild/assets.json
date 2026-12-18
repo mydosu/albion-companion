@@ -1,7 +1,29 @@
 {
   "repository": "mydosu/Albion-Companion-Wife",
   "release": "weights-v5-20261218",
-  "assets": [],
+  "archive": "albion-v5-weights-20261218.zip",
+  "archive_size": 119394758,
+  "archive_sha256": "41ded66a64bedfd3a7ce9925a17f6fb46d1b237e30111f5c8e4828a67191f2b6",
+  "assets": [
+    {
+      "asset": "outputs/albion_lora/checkpoint_0000100/adapter_model.safetensors",
+      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/adapter_model.safetensors",
+      "size": 130519770,
+      "sha256": "5c9e18e17198197d00edb1b61cd87195236de932e2c57f2e426c2340c2181e14"
+    },
+    {
+      "asset": "outputs/albion_lora/checkpoint_0000100/adapter_config.json",
+      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/adapter_config.json",
+      "size": 1202,
+      "sha256": "5145b7af23a0495e2317ff05881eeeb41ee911be8d0d6d93de7a099e632acbad"
+    },
+    {
+      "asset": "outputs/albion_si/checkpoint_0001250.speaker.safetensors",
+      "destination": "tts/irodori-v5/outputs/albion_si/checkpoint_0001250.speaker.safetensors",
+      "size": 49264,
+      "sha256": "d1b1c9ecd574ee7860b0e25680da7c45c985d1367966b52a7be225e0c677d240"
+    }
+  ],
   "local_assets": [
     {
       "path": "shell/packages/stage-ui/src/assets/live2d/models/albion.zip",

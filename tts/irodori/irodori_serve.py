@@ -18,6 +18,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.abspath(__file__))  # 相对本文件，搬到哪都能用
 os.chdir(ROOT)
 sys.path.insert(0, ROOT)
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
 # 参考音（各船目录）在 tts/ref_audio/，站点级资产不入库；换位置用 local.env 的 ALBION_REF_AUDIO
 AUDIO_ROOT = os.environ.get("ALBION_REF_AUDIO") or os.path.join(os.path.dirname(os.path.dirname(ROOT)), "tts", "ref_audio")
