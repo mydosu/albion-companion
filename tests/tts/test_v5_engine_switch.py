@@ -580,6 +580,17 @@ class SegmentDriftTest(unittest.TestCase):
         self.assertTrue(seg["male"], "后半段 180Hz 要被抓出来")
         self.assertIn("1/2段<260Hz", seg["drift"])
 
+    def test_short_intimate_breathy_segment_uses_210hz_threshold(self):
+        """2026-12-17：≤3 字亲密气声段（「はぁ……」）分段口径也降到 210Hz；普通段仍 260Hz。"""
+        w = wave(tone(252.0, 1.0), silence(0.5))
+        seg = RQ._quality(SR, w, "albion", mode="segment", text="はぁ……", family="intimate")
+        self.assertFalse(seg["male"], "252Hz 短气声段不算漂移")
+        self.assertIn("0/1段<210Hz", seg["drift"])
+        normal = RQ._quality(SR, w, "albion", mode="segment", text="はい、そうですね。",
+                             family="intimate")
+        self.assertTrue(normal["male"], "字数 >3 的普通亲密段仍按 260Hz 判")
+        self.assertIn("1/1段<260Hz", normal["drift"])
+
     def test_segment_mode_clean_voice_is_not_drift(self):
         w = wave(tone(320.0, 1.0), silence(0.5), tone(300.0, 0.8), silence(0.5))
         seg = RQ._quality(SR, w, "albion", mode="segment")

@@ -307,7 +307,7 @@ def to_japanese_ex(text: str, context: str = ""):
                 ja, vtags = voice_tags.split(ja)
                 ja = ja.strip()
                 vtags = voice_tags.apply_sound_fallback(ja, vtags)
-            if ja and _complete(t, ja):
+            if ja and not _looks_rejected(t, ja) and _complete(t, ja):
                 # 中文原文里的明示线索由**我们自己的规则**抽（确定性、不依赖模型回抄），
                 # 它们在日语译文里已经看不到了（`（小声）` 会被译成日语、emoji 会被丢掉）。
                 cues = zh_source_cues(t)
@@ -376,7 +376,13 @@ def to_chinese(ja_text: str) -> str:
 
 
 def _sent_count(text: str) -> int:
-    return len([x for x in _SENT.findall(text or "") if x.strip()])
+    """数句子：只数**含可发音字符**的句子。
+
+    「是困，还是在想事？……」里的裸「……」不是一句（`_SENT` 会把它切出来）；
+    以前算成 2 句 ⇒ 译文只有 1 句被 `_complete` 判缺句退回老路径，模型又对裸「……」
+    回一句中文提示，被当日语念出来（12-17 D09）。
+    """
+    return len([x for x in _SENT.findall(text or "") if x.strip() and _SPEAKABLE.search(x)])
 
 
 _CJK = re.compile(r"[一-鿿぀-ヿ]")
@@ -395,15 +401,42 @@ _REFUSAL = re.compile(
     re.I)
 
 
+# 模型对「没有可翻译内容」的**中文**拒答/提示模板（12-17 D09 实测：裸「……」被单独送模型，
+# 回「（没有需要翻译的台词内容，请把中文台词发过来。）」被当日语念了 5 秒）。
+_ZH_REJECT = re.compile(
+    r"没有(?:需要|可|任何)?翻译|没有需要翻译|无法翻译|无法提供|"
+    r"请提供|请把[^。！？\n]{0,20}(?:发|送|给)[^。！？\n]{0,6}(?:过来|来)|"
+    r"请把[^。！？\n]{0,20}(?:台词|原文|中文)[^。！？\n]{0,10}(?:发|送|给)")
+_KANA = re.compile(r"[぀-ヿ]")
+# 整段：全角/半角括号包住的一段，或一整行。要求段内**没有假名**才算中文提示。
+_ZH_PARA = re.compile(r"[（(][^（()）\n]{1,160}[）)]|[^\n]+")
+
+
+def _zh_reject_template(text: str) -> bool:
+    """译文里有没有「没有假名、像中文拒答/提示模板」的整段。"""
+    for m in _ZH_PARA.finditer(text or ""):
+        part = m.group(0)
+        if _KANA.search(part):
+            continue
+        if _HAN.search(part) and _ZH_REJECT.search(part):
+            return True
+    return False
+
+
 def _looks_rejected(src: str, got: str) -> bool:
     """这条腿的返回是不是「拒答/根本没翻成日语」：拒绝模板，或原文有汉字而译文一个汉字假名都没有。
 
     两种判据都要求**译文里一个汉字/假名都没有**：「Sorry啦，我来晚了」→「Sorryね、遅くなりました」
     是正常译文，开头撞上 Sorry 模板也不能当拒绝（否则整句静音）。
+
+    2026-12-17：中文拒答/提示模板（「（没有需要翻译的台词内容，请把中文台词发过来。）」）也是拒绝 ——
+    它有汉字，原来 `_CJK` 那道会直接放行，结果被当日语念出来。
     """
     g = (got or "").strip()
     if not g:
         return False                      # 空串＝这条腿没成，调用方本来就会换腿
+    if _zh_reject_template(g):
+        return True
     if _CJK.search(g):
         return False                      # 有日文字符 ⇒ 确实翻成日语了
     return bool(_REFUSAL.match(g)) or bool(_HAN.search(src or ""))
@@ -496,6 +529,28 @@ def _clauses(text: str) -> list:
     return out
 
 
+def _sentences_for_translation(text: str) -> list:
+    """切成送翻译的句子：纯符号段（「……」）并回上一句/下一句，绝不单独送模型。
+
+    与 `bridge_v2.split_for_translation` 同口径（这里不 import 它，留住 `bridge` 独立可用）。
+    裸「……」送模型会拿回一句中文拒答（「（没有需要翻译的台词内容…）」），被当日语念出来。
+    并回时连同中间的终止标点一起带上（`text[s:e]`），语气不丢。
+    """
+    out, pending = [], None
+    for m in _SENT.finditer(text or ""):
+        s, e = m.span()
+        if not m.group().strip():
+            continue
+        if _SPEAKABLE.search(m.group()):
+            out.append([s if pending is None else pending, e])
+            pending = None
+        elif out:
+            out[-1][1] = e
+        elif pending is None:
+            pending = s
+    return [text[s:e].strip() for s, e in out]
+
+
 def _join_all(outs: list) -> str:
     """逐段译文拼回；任何一段为空就整体算失败 —— 静默滤掉那一段，用户听到的就是吞句。"""
     if not all(outs):
@@ -576,7 +631,7 @@ def to_japanese(text: str, by_clause: bool = False) -> str:
     if not TRANSLATE_ENABLED:
         return ""
     key = _translate_key()          # codex 后端不需要它；只有退回 HTTP 那条时才要
-    parts = _clauses(text) if by_clause else [x.strip() for x in _SENT.findall(text) if x.strip()]
+    parts = _clauses(text) if by_clause else _sentences_for_translation(text)
     with _deadline_scope(MAGPIE_BUDGET):
         if TRANSLATE_BACKEND == "codex":
             # 2026-09-24 指挥官定：主路 = Command Code 直连的 ds-v4.1（关思考，实测 ~2s）；

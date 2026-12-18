@@ -308,6 +308,16 @@ class RefusalTest(unittest.TestCase):
         self.assertFalse(bridge._looks_rejected("你好。", "こんにちは。\n元気ですか？"))
         self.assertFalse(bridge._looks_rejected("Hello.", "はい。"))             # 原文没汉字：不按这条判
         self.assertFalse(bridge._looks_rejected("你好。", ""))                   # 空串由调用方换腿
+        # 2026-12-17 D09：中文拒答/提示模板（无假名的整段）当失败，绝不送 TTS 念中文报错
+        self.assertTrue(bridge._looks_rejected(
+            "……", "（没有需要翻译的台词内容，请把中文台词发过来。）"))
+        self.assertTrue(bridge._looks_rejected(
+            "是困，还是在想事？……",
+            "眠いですか、それとも何か考え事をしていますか？\n"
+            "（没有需要翻译的台词内容，请把中文台词发过来。）"))
+        self.assertTrue(bridge._looks_rejected("你好。", "请提供需要翻译的中文台词。"))
+        self.assertTrue(bridge._looks_rejected("你好。", "请把中文台词发过来。"))
+        self.assertFalse(bridge._looks_rejected("你好。", "（小声）こんにちは。"))   # 有假名，正常日语
         # 撞上 Sorry 模板但确实译成了日语：不许误杀（整句会静音）
         self.assertFalse(bridge._looks_rejected("Sorry啦，我来晚了", "Sorryね、遅くなりました"))
 

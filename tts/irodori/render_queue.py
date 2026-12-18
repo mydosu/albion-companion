@@ -56,6 +56,20 @@ def speech_log(unit_id: str, text: str) -> None:
         pass                            # 日志写不进去也绝不影响合成
 
 
+def speech_logged_text(unit) -> str:
+    """`speech_log` 落盘的那一行文本：有 `text_tagged` 时把实际送引擎的带标签文本一起记（2026-12-17）。
+
+    12-17 D11 v5 两段只看到 `text=tagged`，`_speech.log` 里没有标签原文，事后回溯不了模型
+    到底标了 `[tearful, trembling]` 还是偏弱的 `[wistful, breathy]`。没标签时与以前逐字相同。
+    """
+    u = unit if isinstance(unit, dict) else {}
+    text = u.get("text") or ""
+    tagged = u.get("text_tagged")
+    if isinstance(tagged, str) and tagged.strip():
+        return "%s tagged=%s" % (text, tagged)
+    return text
+
+
 # ---- 渲染后自检（2026-10-30）-----------------------------------------------------
 # 生产不传 `--seed` ⇒ 每句随机采样。宣传片录制时听到两件偶发的事：同一条回复里某几句基频掉到
 # 121–148Hz（正常 296–380Hz，听起来是男声），以及原始渲染把话截在响处（末 2ms 还有 -25～-28dBFS，
@@ -64,6 +78,11 @@ def speech_log(unit_id: str, text: str) -> None:
 # 三次都不达标时按「不男声 > 不截尾 > F0 更高」取最好的那次。
 MALE_GUARD_SHIPS = ("albion",)   # 只查 albion：其他船的声线本来就不同，套这个阈值没意义
 MALE_F0_MAX_HZ = 260.0           # 正常最低 274Hz；10-31 一句 226Hz 的半句漂移没拦住，260 取空档
+# 2026-12-17：朗读字数 ≤3 的亲密族纯拟声/气声段（「はぁ……」）阈值降到 210Hz —— 低气声喘息的
+# 基频天然落在 230–260Hz，12-17 I06 v4.1 `try1` 252Hz 的低气声喘息被 260 误判男声，
+# 重渲成 395Hz 的高音惊呼。其余段仍是 `MALE_F0_MAX_HZ`。
+MALE_F0_MAX_HZ_SHORT_INTIMATE = 210.0
+MALE_SHORT_MAX_CHARS = 3
 TAIL_CLIP_DB = 30.0              # 原始 wav 末 30ms 峰值 > 全段峰值 -30dB ⇒ 上游把话截在响处
 TAIL_PROBE_S = 0.03              # 「末段」取多长（与 gap_shaper.FADE_GATE_DB 的 30ms 同口径）
 
@@ -441,15 +460,25 @@ def _split_by_silence(wave, sr, min_gap=DRIFT_MIN_GAP_S):
         return []
 
 
-def _segment_drift(wave, sr):
+def _male_f0_max(text=None, family=None):
+    """这一段用的男声阈值：≤3 字的亲密族纯拟声/气声段降到 210Hz，其余仍是 `MALE_F0_MAX_HZ`。"""
+    fam = str(family or "").strip().lower()
+    chars = _spoken_chars(text)
+    if fam == "intimate" and 0 < chars <= MALE_SHORT_MAX_CHARS:
+        return MALE_F0_MAX_HZ_SHORT_INTIMATE
+    return MALE_F0_MAX_HZ
+
+
+def _segment_drift(wave, sr, max_hz=None):
     """v5 的分段漂移：返回 `(是否漂移, 诊断字符串或 None)`。
 
     每段：时长 ≥ `DRIFT_MIN_SEG_S`、有声比例（有声帧/有声段内非静音帧）≥ `DRIFT_MIN_VOICED_RATIO`
-    才判 F0；F0 中位 < `MALE_F0_MAX_HZ` 算漂移。
+    才判 F0；F0 中位 < `max_hz`（默认 `MALE_F0_MAX_HZ`）算漂移。
     """
     try:
         import numpy as np
         a = _mono(wave)
+        limit = MALE_F0_MAX_HZ if max_hz is None else float(max_hz)
         stats = []
         for t0, t1 in _split_by_silence(wave, sr):
             i0, i1 = int(round(t0 * sr)), int(round(t1 * sr))
@@ -468,8 +497,8 @@ def _segment_drift(wave, sr):
             stats.append((t0, f0))
         if not stats:
             return False, None
-        drift = [s for s in stats if s[1] < MALE_F0_MAX_HZ]
-        note = "%d/%d段<%.0fHz" % (len(drift), len(stats), MALE_F0_MAX_HZ)
+        drift = [s for s in stats if s[1] < limit]
+        note = "%d/%d段<%.0fHz" % (len(drift), len(stats), limit)
         if drift:
             worst = min(drift, key=lambda s: s[1])
             note += "(min=%.0fHz@%.1fs)" % (worst[1], worst[0])
@@ -478,22 +507,24 @@ def _segment_drift(wave, sr):
         return False, None
 
 
-def _quality(sr, wave, ship, mode=None):
+def _quality(sr, wave, ship, mode=None, text=None, family=None):
     """一段渲染结果的两项自检。`male` 只对 `MALE_GUARD_SHIPS` 里的船成立。
 
     2026-11-08：多带一份尾部包络（`tail_voiced_s`/`tail_sil_s`），供「尾巴太紧就重渲」判据用。
     2026-12-17：`mode="segment"`（v5）时 `male` 改按段判（见 `_segment_drift`）；默认 "whole"
-    与 v4.1 原样一致（整句 F0 中位）。
+    与 v4.1 原样一致（整句 F0 中位）。`text`/`family` 只用来挑阈值：≤3 字的亲密族气声段
+    （「はぁ……」）用 `MALE_F0_MAX_HZ_SHORT_INTIMATE`，其余一律 `MALE_F0_MAX_HZ`。
     """
     mode = MALE_GUARD_MODE if mode is None else mode
+    limit = _male_f0_max(text, family)
     tail_db = _tail_db(wave, sr)
     f0 = _f0_median(wave, sr)
     voiced_end, tail_sil = _tail_profile(wave, sr)
     q = dict(tail_db=tail_db, f0_hz=f0, tail_voiced_s=voiced_end, tail_sil_s=tail_sil,
-             male=bool(ship in MALE_GUARD_SHIPS and f0 is not None and f0 < MALE_F0_MAX_HZ),
+             male=bool(ship in MALE_GUARD_SHIPS and f0 is not None and f0 < limit),
              clip=bool(tail_db is not None and tail_db > -TAIL_CLIP_DB))
     if mode == "segment" and ship in MALE_GUARD_SHIPS:
-        drift, note = _segment_drift(wave, sr)
+        drift, note = _segment_drift(wave, sr, limit)
         q["male"] = bool(drift)
         if note:
             q["drift"] = note
@@ -915,8 +946,8 @@ class RenderQueue:
             print("[render_queue] %s unit=%s queue_ms=%d%s"
                   % (job.session_id, _uid, int((_t_run - job.queued_at) * 1000),
                      " caption_mode=%s" % _mode if _mode else ""), flush=True)
-            if log_text_on():                  # 块序号 → 这块实际念的日语（默认关）
-                speech_log(_uid, job.unit.get("text") or "")
+            if log_text_on():                  # 块序号 → 这块实际念的日语（默认关；有标签时连标签一起记）
+                speech_log(_uid, speech_logged_text(job.unit))
             try:
                 res = await asyncio.to_thread(self._render_one, job)
             except Exception as e:
@@ -981,7 +1012,8 @@ class RenderQueue:
                 # 2026-12-17：段尾残声（静了很久又冒出半声笑）在两个引擎都裁掉；裁完再自检，
                 # 免得残声被当成「截在响处」白重渲一次。
                 wave, trim = _trim_tail_residue(wave, sr)
-                q = _quality(sr, wave, ship)
+                q = _quality(sr, wave, ship, text=unit.get("text"),
+                             family=unit.get("family") or unit.get("style"))
                 q["tail_cut_s"] = trim["cut_s"]
                 tries.append(dict(q, seed=seed, sr=sr, wave=wave, floor=floor))
                 return tries[-1]

@@ -97,6 +97,27 @@ class SpeechLogTest(unittest.TestCase):
         self.assertIn("unit=u7:1:2:0", line)
         self.assertIn("もう二時過ぎですよ。", line)
 
+    def test_带标签文本也落盘(self):
+        """12-17 D11：单元有 text_tagged 时连标签原文一起记（v5 实际送引擎的是带标签那份）。"""
+        unit = {"text": "はぁ……", "text_tagged": "[breathy sigh][breathless, trembling]はぁ……"}
+        text = render_queue.speech_logged_text(unit)
+        self.assertIn("はぁ……", text)
+        self.assertIn("tagged=[breathy sigh][breathless, trembling]はぁ……", text)
+        self.assertEqual(render_queue.speech_logged_text({"text": "おやすみなさい。"}),
+                         "おやすみなさい。", "没标签时与以前逐字相同")
+        self.assertEqual(render_queue.speech_logged_text({"text": "おやすみ。", "text_tagged": "  "}),
+                         "おやすみ。")
+        with tempfile.TemporaryDirectory() as d:
+            old = render_queue._TEXT_LOG
+            render_queue._TEXT_LOG = os.path.join(d, "_speech.log")
+            try:
+                render_queue.speech_log("u7:1:0:0", text)
+                with open(render_queue._TEXT_LOG, encoding="utf-8") as f:
+                    line = f.read()
+            finally:
+                render_queue._TEXT_LOG = old
+        self.assertIn("tagged=[breathy sigh]", line)
+
     def test_开关判据(self):
         os.environ.pop("TTS_LOG_TEXT", None)
         self.assertFalse(render_queue.log_text_on())

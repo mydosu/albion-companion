@@ -145,6 +145,29 @@ class RerenderTest(GuardCase):
         self.assertEqual(res["rerender"], "")
         self.assertFalse(res["quality"][0]["male"])
 
+    def test_short_intimate_breathy_segment_is_not_male_at_252hz(self):
+        """12-17 I06：≤3 字亲密族气声段（「はぁ……」）阈值 210Hz；其余仍按 260Hz。"""
+        self.assertEqual(RQ._male_f0_max("はぁ……", "intimate"), 210.0)
+        self.assertEqual(RQ._male_f0_max("はい、そうですね。", "intimate"), 260.0)
+        self.assertEqual(RQ._male_f0_max("はぁ……", "neutral"), 260.0)
+        self.assertEqual(RQ._male_f0_max("", "intimate"), 260.0)
+        soft = tone(252.0)                 # 252Hz：低气声喘息的基频落在 230–260
+        res, calls = self.render([soft], text="はぁ……", family="intimate")
+        self.assertEqual(len(calls), 1, "252Hz 短气声段不判男声、不重渲")
+        self.assertFalse(res["quality"][0]["male"])
+        self.assertEqual(res["rerender"], "")
+        # 普通段（亲密族但字数 >3 / 非亲密族）252Hz 仍判男声
+        for extra in ({"text": "はい、そうですね。", "family": "intimate"},
+                      {"text": "はぁ……", "family": "neutral"}):
+            res, calls = self.render([soft, FEMALE], **extra)
+            self.assertEqual(len(calls), 2, extra)
+            self.assertTrue(res["quality"][0]["male"], extra)
+            self.assertEqual(res["rerender"], "male", extra)
+        # 210Hz 以下短气声段照旧判男声
+        res, calls = self.render([tone(205.0), FEMALE], text="はぁ……", family="intimate")
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(res["quality"][0]["male"])
+
     def test_cancelled_session_skips_rerender(self):
         """会话/世代已取消：这一段结果本来就会被丢弃，不许再白烧一次 GPU 重渲。"""
         res, calls = self.render([MALE, FEMALE], cancel=True)
