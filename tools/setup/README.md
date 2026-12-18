@@ -10,7 +10,7 @@
 |---|---|---|
 | `preflight` | 查 git、node/pnpm、uv、nvidia-smi、wsl 和 WSL 发行版；缺的给官方下载地址。uv 是耳朵 / TTS 阶段的硬前提，WSL/发行版是脑阶段的硬前提 | 照常检查，不装系统软件 |
 | `stt` | 调 `setup_stt_runtime.ps1` 建耳朵的 uv 环境（`ear/.venv`） | 打印 `[skip]` |
-| `tts` | 调 `setup_tts_env.ps1` 建 `tts/irodori/.venv` | venv 依赖齐全时 `[skip]` |
+| `tts` | 调 `setup_tts_env.ps1` 建 `tts/stream/.venv` 与 `tts/irodori-v5/.venv` | 两套 venv 依赖均齐全时 `[skip]` |
 | `brain` | 在 WSL 里跑 `brain/install.sh` 和 `deploy.sh` | 两个脚本自身幂等，会打印 `[skip]`/`未变` |
 | `templates` | `config/local.env.example` -> `config/local.env`；脑模板由 `deploy.sh` 在目标缺失时放 | 目标已存在就 `[skip]`，不覆盖 |
 
@@ -57,7 +57,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup_stt_runtim
 
 ## TTS 环境（阶段 4）
 
-`tts/irodori/.venv` 用 uv 建：
+默认建两套 Python 3.12 环境（旧 v4.1 `tts/irodori/.venv` 不再是默认安装项）：
+- `tts/stream/.venv`：轻量服务 venv（`:9881` 桥 + `:9885` 流式网关，按 `tts/stream/pyproject.toml` + `uv.lock` 锁定）
+- `tts/irodori-v5/.venv`：Irodori v5 后端 venv（`:9889` 后端，按上游 commit `7b511d3` 克隆并同步）
 
 ```powershell
 # 只打印将执行的命令
@@ -66,10 +68,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup_tts_env.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup_tts_env.ps1
 ```
 
-- 先检查 `uv` 在 PATH、驱动可见（`nvidia-smi`）；不是 RTX 50 系会打印提示：`uv.lock` 和 `--extra cu128` 是照参考部署的 50 系锁的，换卡先确认 wheel 的 CUDA 版本与驱动匹配，不要直接改生产里的 `uv.lock`。
-- 实际执行 `uv sync --frozen --extra cu128 --python 3.10`，再用 `uv pip install --python .venv\Scripts\python.exe` 装服务层依赖（uv 建的 venv 默认没有 pip），版本取 `config/rebuild/tts-environment.json`。
-- `-SkipServiceDeps` 只做 `uv sync`；`-Extra`、`-Python` 可覆盖默认值。
-- 建完环境后按 `教程/00-复现向导.md` 阶段 4 用 `launch/silent_run.ps1` 起后端和桥；本脚本不会重启正在跑的服务。
+- 先检查 `uv` 在 PATH、`nvidia-smi` 驱动可见；不是 RTX 50 系会打印提示：`tts/irodori-v5/uv.lock` 和 `--extra cu128` 是照参考部署的 50 系锁的，换卡先确认 wheel 的 CUDA 版本与驱动匹配。
+- 默认依次执行 `uv sync --directory tts/stream --frozen`，若 `tts/irodori-v5` 尚未克隆则拉取 `Aratako/Irodori-TTS` 并 checkout `7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1`，再在 `tts/irodori-v5` 执行 `uv sync --frozen --extra cu128 --python 3.12`（其 `uv.lock` 已随 `gradio` 锁定 `fastapi==0.129.2` 与 `uvicorn==0.41.0`）。
+- `-SkipStream`、`-SkipV5` 可只建其中一套；`-V5Dir`、`-StreamDir`、`-Extra`、`-V5Python` 可覆盖默认值。
+- 建完环境后按 `教程/00-复现向导.md` 阶段 4 用 `launch/silent_run.ps1` 起后端和桥；本脚本不会重启正在跑的服务，也不下载模型权重。
 
 ## 相关的路径参数化
 

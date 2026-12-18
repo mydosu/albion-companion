@@ -8,7 +8,7 @@
 python tests/regression/run_batch.py --list
 
 # 跑全部（TTS 套件要用装了依赖的解释器）
-python tests/regression/run_batch.py --all --python .\tts\irodori\.venv\Scripts\python.exe
+python tests/regression/run_batch.py --all --python .\tts\stream\.venv\Scripts\python.exe
 
 # 只跑一项；--out 可固定批次目录，默认 tests/output/regression/<时间戳>/
 python tests/regression/run_batch.py --suite tts-unit
@@ -49,7 +49,7 @@ python -I tests/regression/test_run_batch.py
 
 ## 环境
 
-TTS 两个套件要装好依赖的解释器（`--python .\tts\irodori\.venv\Scripts\python.exe`）；
+TTS 两个套件要装好依赖的解释器（`--python .\tts\stream\.venv\Scripts\python.exe`）；
 壳 Vitest 需要在 `shell/` 安装 workspace 依赖，命令使用 Node 25。可显式传入
 `--node C:\path\to\node.exe`，或设置 `ALBION_NODE25_PATH`；否则只接受 PATH 中
 `node --version` 为 `v25.x` 的解释器。找不到时写明跳过原因，不把 Node 22 当作兼容版本。

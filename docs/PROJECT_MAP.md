@@ -31,9 +31,9 @@ flowchart LR
 | 耳朵 | `ear/start_ear.bat` → `ear/whisper_serve.py` | `tests/ear/check_ear.py`，模型在本地 `ear/models/` |
 | 眼睛 | `eyes/capture_agent.py`、启动脚本 | `eyes/README.md`；脑里 `look` 打的就是它的 :8790 |
 | 状态摆件 | `widget/albion_status_widget.pyw` | 本地位置状态不入库 |
-| 语音后端（二选一） | `irodori`：`tts/irodori/start_backend.bat` → `irodori_serve.py`，以及 `serve_v2.py`、规划/情感/渲染模块（`ALBION_TTS_ENGINE=v5` 时同一脚本改用不入库的 `tts/irodori-v5/.venv` 启动，走 `tts/irodori/engine_v5.py`）；`gsv`：`tts/gsv/start_denia.bat` → 上游 GPT-SoVITS `api_v2.py` :9880（引擎由 `config/local.env` 的 `ALBION_TTS_ENGINE` 决定） | `ships.json`，`tests/tts/` |
-| 准备/翻译桥 | `tts/irodori/start_bridge.bat` → `bridge.py` + `bridge_v2.py` | 默认 `codex` 历史分支：Command Code 主路，Codex CLI 最终退路；`api` 需独立 key |
-| 流式切句与会话 | `tts/stream/start_stream.bat` → `stream_server.py` + `session_text.py` | `tests/tts/test_credit_patience.py` 与壳音频 tests |
+| 语音后端（二选一） | `v5`（默认，对应传统 `irodori` 路径）：`tts/irodori/start_backend.bat` → 用不入库的 `tts/irodori-v5/.venv` 跑 `irodori_serve.py`，经 `engine_v5.py` 加载 v5-Small 与自训权重（显式设 `ALBION_TTS_ENGINE=v4` 才回退旧 `tts/irodori/.venv` v4.1，待下线清理）；`gsv`：`tts/gsv/start_denia.bat` → 上游 GPT-SoVITS `api_v2.py` :9880（由 `config/local.env` 的 `ALBION_TTS_ENGINE` 决定） | `ships.json`，`tests/tts/` |
+| 准备/翻译桥 | `tts/irodori/start_bridge.bat`（用 `tts/stream/.venv` 启动）→ `bridge.py` + `bridge_v2.py` | 默认 `codex` 历史分支：Command Code 主路，Codex CLI 最终退路；`api` 需独立 key |
+| 流式切句与会话 | `tts/stream/start_stream.bat`（用 `tts/stream/.venv` 启动）→ `stream_server.py` + `session_text.py` | `tests/tts/test_credit_patience.py` 与壳音频 tests |
 | Denia（中文角色，和 Irodori 二选一） | `tts/gsv/start_denia.bat` → 上游 GPT-SoVITS `api_v2.py` :9880 | `tts/gsv/README.md`（`ALBION_GSV_ROOT`、`ALBION_GSV_DEVICE`、权重、参考音）；`ALBION_TTS_ENGINE=gsv` 时流式网关直接调桥 `/v1/audio/speech` |
 | 脑（阿尔比恩本人） | WSL `/root/albion-pi/`（`start.sh`／`accept.sh`，宿主 :8650） | 仓库镜像 `brain/`（与现网逐文件一致）；见其 README |
 | agy 内核（WSL） | `brain/bin/agy_client.py`（`agy acp` 子进程，人设走 session/new 的 `_meta`，MCP 走 8661 的 `/mcp/<会话>`）＋ `brain/bin/agy_host.ts`（扩展宿主） | `ALBION_KERNEL=agy` 开关；自检 `tests/pi-brain/check_agy_client.py`；启停走 `start.sh`/`stop.sh` |

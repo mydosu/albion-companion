@@ -11,8 +11,9 @@ stream 运维日志带日期时区；正文只记录长度和 SHA256。
 
 | 目录 | 当前职责 |
 |---|---|
-| `irodori/` | 后端 :9889、准备/翻译桥 :9881、情感规划/渲染与上游训练工具 |
-| `stream/` | 壳使用的 unspeech 流式网关 :9885 |
+| `irodori/` | 后端 :9889（默认 `v5` 调 `../irodori-v5/.venv`，显式 `v4` 才回退旧 `.venv`）、准备/翻译桥 :9881（跑在 `../stream/.venv`）、情感规划/渲染与历史训练工具 |
+| `stream/` | 壳使用的 unspeech 流式网关 :9885 与轻量服务 `.venv`（Python 3.12，供 :9881 / :9885 共用） |
+| `irodori-v5/` | Irodori-TTS v5 上游克隆 + v5-Small 底模/自训权重 + Python 3.12 `.venv`（整目录忽略，不入库） |
 | `gsv/` | GPT-SoVITS（中文角色 Denia）**适配层**：launch、推理配置、README；上游代码与权重不在仓库 |
 | `ref_audio/` | 各船参考音与 Denia 参考音（站点级资产，**不入库**，见 `.gitignore`） |
 | `persona/` | 角色素材（本机素材，不入库），不等同于 WSL 生产 SOUL |
@@ -28,7 +29,7 @@ stream 运维日志带日期时区；正文只记录长度和 SHA256。
 & .\tts\irodori\start_backend.bat
 & .\tts\irodori\start_bridge.bat
 & .\tts\stream\start_stream.bat
-& .\tts\irodori\.venv\Scripts\python.exe -B -m unittest discover -s tests/tts -p 'test_*.py'
+& .\tts\stream\.venv\Scripts\python.exe -B -m unittest discover -s tests/tts -p 'test_*.py'
 ```
 
 权重、语料、音频、环境、日志不入 Git。

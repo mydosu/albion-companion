@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Manifest,
     [string]$BackupRoot,
     [string]$TargetRoot = 'D:\AI\Wife',
-    [string]$Python = 'D:\AI\Wife\tts\irodori\.venv\Scripts\python.exe'
+    [string]$Python = 'D:\AI\Wife\tts\stream\.venv\Scripts\python.exe'
 )
 $ErrorActionPreference = 'Stop'
 # File-only operations: callers must drain and stop the exact TTS PIDs before Deploy/Rollback.

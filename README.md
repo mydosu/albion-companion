@@ -52,7 +52,7 @@ WSL2 的配置：`networkingMode=mirrored`，无 CPU/内存上限，WSL 内可�
 |---|---|---|---|
 | 本机 | 桌面壳 `airi.exe`（CDP 调试口） | 9335 | GPU 约 331 MB |
 | 本机（WSL） | 脑：Pi 宿主 | 8650 | CPU |
-| 本机 | Irodori TTS 后端（日语特化；与 Denia 二选一，`ALBION_TTS_ENGINE`） | 9889 | GPU 约 2.35 GB |
+| 本机 | Irodori TTS 后端（日语特化，默认 `v5`；与 Denia 二选一，`ALBION_TTS_ENGINE`） | 9889 | GPU 约 5.7–6.4 GB（v5 峰值） |
 | 本机 | Denia TTS 后端（GPT-SoVITS 中文角色；二选一） | 9880 | GPU（`ALBION_GSV_DEVICE`，可 cpu） |
 | 本机 | TTS 桥（翻译 + OpenAI 兼容语音接口） | 9881 | CPU |
 | 本机 | 流式 TTS 网关 | 9885 | CPU |
@@ -74,9 +74,9 @@ WSL2 的配置：`networkingMode=mirrored`，无 CPU/内存上限，WSL 内可�
 |---|---|
 | `shell/` | AIRI 桌面壳（本地 fork）：Spine 3.8 与 Live2D 两条展示链路、托盘与布局持久化 |
 | `ear/`、`eyes/`、`widget/` | 运行侧：耳朵 STT、眼睛采集端、状态挂件（各自的模型与依赖清单在旁边） |
-| `tts/irodori/` | Irodori-TTS（上游 fork，分支 `local`）：语音后端与桥 |
+| `tts/irodori/` | Irodori TTS 后端服务与桥源码（`:9889` / `:9881`），默认 `v5` 跑在同级 `tts/irodori-v5/.venv`，桥跑在 `tts/stream/.venv` |
 | `tts/gsv/` | GPT-SoVITS 适配层（Denia 启动器与推理配置） |
-| `tts/stream/` | 流式切句服务 |
+| `tts/stream/` | 流式切句服务（`:9885`）与轻量服务 Python 3.12 环境（`.venv` 供 `:9881` / `:9885` 共用） |
 | `memory/` | OpenViking 记忆链守护/观测/恢复脚本与配置模板 |
 | `教程/` | 面向他人的搭建教程：踩坑笔记 01–11，加给 agent 读的复现向导 `00-复现向导.md` |
 | `docs/` | 设计记录：TTS 全流程、ASR 路径清单、打包与语音服务；已失效的旧设计与纪要在 `docs/history/` |
@@ -103,10 +103,11 @@ WSL2 的配置：`networkingMode=mirrored`，无 CPU/内存上限，WSL 内可�
 
 ## 权重
 
-本仓自己训练的产物（多音色 LoRA 适配器 + 说话人嵌入，共 33 个文件、约 1.48 GB）
-不公开，在我私有仓库的 Releases（`weights-v1`），`tools/restore_weights.py` 按 `config/rebuild/assets.json` 校验恢复。
+本仓自己训练的产物不公开，分别存放在作者私有仓库 `mydosu/Albion-Companion-Wife` 的 Releases：
+- **当前默认 v5**：`weights-v5-20261218`（阿尔比恩 LoRA@100 + 说话人嵌入@1250；公开复现缺这两项时会退回 `tts/ref_audio/albion/` 参考音、不挂 LoRA，详见 [docs/REBUILD.md](docs/REBUILD.md)）。
+- **旧 v4.1 归档**：`weights-v1`（33 个文件、约 1.48 GB，`tools/restore_weights.py` 按 `config/rebuild/assets.json` 校验恢复）。
 
-第三方基础模型、角色模型资产**不在本仓**，请从各自来源获取。
+第三方基础模型（如 `Aratako/Irodori-TTS-v5-Small`）、角色模型资产**不在本仓**，请从各自来源获取。
 
 ## 许可
 

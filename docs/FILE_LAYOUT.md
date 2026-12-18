@@ -23,7 +23,8 @@
 | `memory/` | OpenViking 记忆链的守护/观测/恢复脚本、`OPENVIKING_GUARD.md`、`templates/ov.conf.*` | 跟踪；`ov.conf` 本身不入库 |
 | `tts/gsv/` | GPT-SoVITS 适配层（Denia）：`denia_launch.py`（按 `ALBION_GSV_DEVICE` 覆盖 device/is_half，写临时 yaml）、`tts_infer_denia.yaml`、`start_denia.bat`、README；上游代码/权重不在仓库 | 跟踪（不含上游文件与权重） |
 | `tts/ref_audio/` | 各船参考音与 Denia 参考音（站点级资产） | 忽略，不入库 |
-| `tts/irodori-v5/` | Irodori-TTS v5 独立环境：上游克隆（锁 commit `7b511d3`）+ v5-Small 权重 + 自训权重 + Python 3.12 venv；`ALBION_TTS_ENGINE=v5` 时 9889 用其 `.venv` 跑 `tts/irodori/irodori_serve.py`，与 `tts/irodori/`（v4.1）互不影响 | 忽略，整目录不入库 |
+| `tts/stream/` | 流式切句服务 `:9885` 与轻量服务 Python 3.12 环境（`pyproject.toml` + `uv.lock`，`uv sync --directory tts/stream --frozen` 建 `tts/stream/.venv`，同时供 `:9881` 桥使用） | 跟踪源码与锁文件；`.venv` 忽略 |
+| `tts/irodori-v5/` | Irodori-TTS v5 独立环境：上游克隆（锁 commit `7b511d3`）+ v5-Small 权重 + 自训权重 + Python 3.12 venv；`ALBION_TTS_ENGINE=v5`（当前默认）时 9889 用其 `.venv` 跑 `tts/irodori/irodori_serve.py`（显式 `v4` 才回退 `tts/irodori/.venv`，待下线） | 忽略，整目录不入库 |
 | `logs/`、`_tmp/`、`.local/` | 日志、临时草稿、私人配置和下载 | 全部忽略 |
 | `her-home/`、本地模型/训练/venv 目录 | 个人作品、外部资产与环境 | 全部忽略 |
 

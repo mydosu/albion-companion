@@ -10,7 +10,7 @@
       preflight  检查 git、node/pnpm、uv、nvidia-smi、wsl 和 WSL 发行版；
                  缺的列出来并给官方下载地址。uv / WSL 发行版是所选阶段的硬前提。
       stt        调 tools/setup/setup_stt_runtime.ps1 建耳朵的 uv 环境（ear\.venv，Python 3.10）。
-      tts        调 tools/setup/setup_tts_env.ps1 建 tts/irodori/.venv。
+      tts        调 tools/setup/setup_tts_env.ps1 建轻量服务环境（tts/stream/.venv）和 Irodori v5 环境（tts/irodori-v5/.venv）。
       brain      在 WSL 里跑 brain/install.sh 和 deploy.sh。
                  install.sh 需要 root；默认就以 root 进发行版（-WslUser 可改，WSL 默认用户不一定是 root）。
       templates  把 config/local.env.example 复制成 config/local.env（已存在不覆盖）；
@@ -339,24 +339,37 @@ function Invoke-SttStage {
 }
 
 function Invoke-TtsStage {
-    $venvPython = Join-Path $RepoRoot 'tts\irodori\.venv\Scripts\python.exe'
-    $modules = @('torch', 'fastapi', 'uvicorn', 'httpx', 'websockets')
-    if (Test-PythonModules $venvPython $modules) {
-        Write-Skip ('TTS venv 已存在且依赖可 import：' + $venvPython)
+    $streamPython = Join-Path $RepoRoot 'tts\stream\.venv\Scripts\python.exe'
+    $streamModules = @('fastapi', 'uvicorn', 'httpx', 'websockets', 'numpy', 'soundfile', 'tzdata')
+    $envV5 = [string]$env:ALBION_IRODORI_V5
+    $v5Dir = if ($envV5.Trim()) { $envV5.Trim() } else { Join-Path $RepoRoot 'tts\irodori-v5' }
+    $v5Python = Join-Path $v5Dir '.venv\Scripts\python.exe'
+    $v5Modules = @('torch', 'irodori_tts', 'fastapi', 'uvicorn', 'soundfile', 'numpy')
+
+    $streamOk = Test-PythonModules $streamPython $streamModules
+    $v5Ok = Test-PythonModules $v5Python $v5Modules
+
+    if ($streamOk -and $v5Ok) {
+        Write-Skip ('TTS 服务与 v5 venv 已存在且依赖可 import：' + $streamPython + ' / ' + $v5Python)
         Set-StageResult 'tts' 'skip'
         return
     }
-    if (Test-Path -LiteralPath $venvPython) {
-        Write-WarnLine ('TTS venv 存在但依赖不齐，交给 setup_tts_env.ps1 补齐：' + $venvPython)
+    if (-not $streamOk -and (Test-Path -LiteralPath $streamPython)) {
+        Write-WarnLine ('轻量服务 venv 存在但依赖不齐，交给 setup_tts_env.ps1 补齐：' + $streamPython)
+    }
+    if (-not $v5Ok -and (Test-Path -LiteralPath $v5Python)) {
+        Write-WarnLine ('Irodori v5 venv 存在但依赖不齐，交给 setup_tts_env.ps1 补齐：' + $v5Python)
     }
 
     $arguments = @()
+    if ($streamOk) { $arguments += '-SkipStream' }
+    if ($v5Ok) { $arguments += '-SkipV5' }
     if ($DryRun) { $arguments += '-DryRun' }
     Write-Run ('setup_tts_env.ps1 ' + ($arguments -join ' '))
     $code = Invoke-ChildScript 'setup_tts_env.ps1' $arguments
     if ($code -ne 0) { throw ('setup_tts_env.ps1 退出码 ' + $code + '；看上面输出，修好后重跑') }
     if ($DryRun) {
-        Write-Dry 'TTS 环境：上面是子脚本的 -DryRun 计划，没有执行 uv sync'
+        Write-Dry 'TTS 环境：上面是子脚本的 -DryRun 计划，没有执行 git clone / uv sync'
         Set-StageResult 'tts' 'dry'
     } else {
         Write-Ok 'TTS 环境完成'
@@ -458,7 +471,7 @@ function Write-ManualChecklist {
     Write-InfoLine '3. 环境变量：config/local.env 是 Windows 侧唯一配置处（模板 local.env.example，不入库），launch/load_env.bat 会自动加载，真环境变量优先。'
     Write-InfoLine '4. OpenViking：照 memory/templates/ov.conf.example 和 memory/templates/ov.conf.notes.md 建自己的 ov.conf（不入库），再按教程阶段 7 起服务。'
     Write-InfoLine '5. 视觉机：照 eyes/vision-server/README.md 装驱动/容器、复制 .env.example 为 .env、下模型、开防火墙。'
-    Write-InfoLine '6. 权重：照 docs/REBUILD.md「权重与 Windows 环境」；自训权重在私有仓库 Releases，基础模型/角色包/参考音频按该节恢复，别用别处的下载地址替换。'
+    Write-InfoLine '6. 权重：照 docs/REBUILD.md「Irodori v5 环境与权重」从 Hugging Face 拉 v5-Small 底模；阿尔比恩 v5 自训权重（LoRA@100 + 嵌入@1250）在私有仓库 Release weights-v5-20261218，公开复现缺这两项时会警告并退回 tts/ref_audio/albion/ 参考音、不挂 LoRA；角色包与参考音频按该节恢复，别用别处的下载地址替换。'
     Write-InfoLine '7. 验收：python tools/check_repository.py、python tools/check_pi_brain_sync.py，然后按 docs/REBUILD.md「启动与验收」用一键启动脚本拉服务并做端到端确认。'
 }
 

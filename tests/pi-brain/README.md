@@ -43,7 +43,7 @@ python3 /tmp/probe_free_models.py --out /tmp/free-key1.json --only reflection/be
 仍不证明设备实际出声或听感合格。
 
 ```powershell
-& tts/irodori/.venv/Scripts/python.exe tests/pi-brain/probe_chat_ui.py --text '语音测试，请回复一句中文。' --out tests/output/chain-r1 --name ui-probe
+& tts/stream/.venv/Scripts/python.exe tests/pi-brain/probe_chat_ui.py --text '语音测试，请回复一句中文。' --out tests/output/chain-r1 --name ui-probe
 ```
 
 验 `brain/`（WSL 里那具身体）的"对话流程"改动在**生产分支**下的实际效果：

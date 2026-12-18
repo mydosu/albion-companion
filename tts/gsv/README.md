@@ -35,7 +35,7 @@ Denia 是**中文**角色：不过假名过滤、原样送中文，走独立的 
 
 1. 在 `config/local.env` 里设置：
    ```ini
-   # 切换后端为 gsv（默认是 irodori）
+   # 切换后端为 gsv（默认是 v5）
    ALBION_TTS_ENGINE=gsv
    # 运行设备：cuda（默认，自动开启半精度）或 cpu
    ALBION_GSV_DEVICE=cuda
@@ -92,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\Wife\launch\silent_run
 一键启动要不要拉它，由 `config/local.env` 的 **`ALBION_TTS_ENGINE`** 决定（和 Irodori 二选一）：
 
 ```ini
-# irodori（默认）= :9889 Irodori 五船；gsv = :9880 Denia
+# v5（默认，空值/irodori/未知值均按 v5）= :9889 Irodori 五船；gsv = :9880 Denia（显式 v4 为旧 v4.1 回退）
 ALBION_TTS_ENGINE=gsv
 ```
 

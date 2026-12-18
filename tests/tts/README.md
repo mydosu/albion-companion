@@ -1,7 +1,7 @@
 # TTS 验证
 
 离线：`python -B -m unittest discover -s tests/tts -p 'test_*.py'`（要 numpy/httpx，
-系统 python 缺依赖，用 `tts\irodori\.venv\Scripts\python.exe`；当前 512 项）。
+系统 python 缺依赖，用 `tts\stream\.venv\Scripts\python.exe`）。
 注：本机 venv 没装 pytest，用项目一贯的 unittest discover 跑同一批用例。
 `test_first_packet_and_logs.py` 覆盖源句并发上限、顺序、异常排空、首单元预取及取消、日志脱敏与轮转。
 `test_longline_prepare.py` 覆盖 60s 准备预算、客户端超时/HTTP 断开后释放会话名额、重复等待者与重试去重，

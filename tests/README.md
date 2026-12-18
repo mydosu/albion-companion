@@ -8,12 +8,12 @@
 python tools/check_repository.py
 
 # CPU / mock 回归，不发起真实翻译或 GPU 推理
-& .\tts\irodori\.venv\Scripts\python.exe -B -m unittest discover -s tests/tts -p 'test_*.py'
+& .\tts\stream\.venv\Scripts\python.exe -B -m unittest discover -s tests/tts -p 'test_*.py'
 # 翻译规则断言（已是 unittest.TestCase，可直跑，也会被上面的 discover 收集）
-& .\tts\irodori\.venv\Scripts\python.exe -B tests/tts/test_translate_rules.py
+& .\tts\stream\.venv\Scripts\python.exe -B tests/tts/test_translate_rules.py
 
 # Windows 启动入口隔离接线：夹具替换端口检查/服务启动，不停启生产
-& .\tts\irodori\.venv\Scripts\python.exe -B -m unittest discover -s tests/launch -p test_launchers.py
+& .\tts\stream\.venv\Scripts\python.exe -B -m unittest discover -s tests/launch -p test_launchers.py
 
 # 真实 STT 验收：需 :9882；从 data/_zh_test.wav 读固定中文音频
 python tests/ear/check_ear.py
@@ -29,10 +29,10 @@ python brain/bin/server.py --selftest
 python launch/check_all.py 0
 
 # 查看评估参数（不生成语音）
-& .\tts\irodori\.venv\Scripts\python.exe tests/tts/eval/ab_stream_v4.py --help
+& .\tts\stream\.venv\Scripts\python.exe tests/tts/eval/ab_stream_v4.py --help
 ```
 
-批次回归入口（K6）：`python tests/regression/run_batch.py --all --python .\tts\irodori\.venv\Scripts\python.exe`，
+批次回归入口（K6）：`python tests/regression/run_batch.py --all --python .\tts\stream\.venv\Scripts\python.exe`，
 只跑离线套件，结果写 `tests/output/regression/<批次>/`，清单与排除项见 `tests/regression/README.md`。
 `--out` 只能落在 `tests/output/` 内，越界或建不出来时报错并以 2 退出，见同目录 README。
 
@@ -48,7 +48,7 @@ zoneinfo._common.ZoneInfoNotFoundError: 'No time zone found with key Asia/Shangh
 
 装到实际执行自检的解释器里：`python -m pip install tzdata`；
 确认：`python -c "import tzdata; print(tzdata.__version__)"`。
-`tts\irodori\.venv`（3.10）自带 tzdata 2025.3，可直接跑通这两个自检。
+`tts\stream\.venv`（3.12）已锁含 `tzdata`（见 `tts/stream/uv.lock`），可直接跑通这两个自检。
 `tests/regression/run_batch.py` 的 5 个套件都不导入 zoneinfo，不需要 tzdata；
 TTS 套件仍要求装了 fastapi 等依赖的解释器（见上面的 `--python`）。
 
