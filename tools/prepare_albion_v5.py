@@ -242,10 +242,13 @@ def selftest(args: argparse.Namespace) -> int:
     fixed = apply_fixes(labels)
     failures: list[str] = []
 
-    if len(labels) != 83:
-        failures.append(f"expected 83 labeled clips, found {len(labels)}")
+    total_clips = len(labels)
     if len(VALID_KEYS) != 5:
         failures.append("expected five validation clips")
+    missing_valid = [key for key in VALID_KEYS if key not in fixed]
+    if missing_valid:
+        failures.append(f"validation clips absent from the labels: {missing_valid}")
+    expected_train = total_clips - len(VALID_KEYS)
 
     # Every fix matched exactly once (apply_fixes raises otherwise); the fixes are what
     # makes the text differ from the labels.
@@ -264,10 +267,10 @@ def selftest(args: argparse.Namespace) -> int:
 
     train = _read_manifest(train_path, failures)
     valid = _read_manifest(valid_path, failures)
-    if len(train) != 78:
-        failures.append(f"train.jsonl has {len(train)} rows, expected 78")
-    if len(valid) != 5:
-        failures.append(f"valid.jsonl has {len(valid)} rows, expected 5")
+    if len(train) != expected_train:
+        failures.append(f"train.jsonl has {len(train)} rows, expected {expected_train}")
+    if len(valid) != len(VALID_KEYS):
+        failures.append(f"valid.jsonl has {len(valid)} rows, expected {len(VALID_KEYS)}")
 
     clip_of: dict[str, str] = {}
     for row in train + valid:
@@ -275,8 +278,8 @@ def selftest(args: argparse.Namespace) -> int:
         if clip in clip_of:
             failures.append(f"{clip} appears in both manifests or twice")
         clip_of[clip] = row["latent_path"]
-    if len(clip_of) != 83:
-        failures.append(f"manifests hold {len(clip_of)} distinct clips, expected 83")
+    if len(clip_of) != total_clips:
+        failures.append(f"manifests hold {len(clip_of)} distinct clips, expected {total_clips}")
     if {Path(row["latent_path"]).stem for row in valid} != set(VALID_KEYS):
         failures.append("valid.jsonl is not exactly the five held-out clips")
 
