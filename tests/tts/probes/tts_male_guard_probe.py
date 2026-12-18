@@ -13,7 +13,7 @@ neutral/weak 锚（`自然な声で、丁寧に`、cfg=3.0）。
 
 只读：只 POST `/v2/render/open`、`/v2/render`、`/v2/render/close`，不重启、不改服务、不发聊天。
 
-用法（用 tts/irodori/.venv 的 python）::
+用法（用 tts/stream/.venv 的 python）::
 
     python tests/tts/probes/tts_male_guard_probe.py --out tests/output/tts-malevoice-20261030
 

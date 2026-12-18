@@ -6,7 +6,7 @@ r"""批次回归入口（K6）：只跑离线、确定性的检查，结果写�
     python tests/regression/run_batch.py --list
     python tests/regression/run_batch.py --suite tts-unit
     python tests/regression/run_batch.py --all
-    python tests/regression/run_batch.py --all --python .\tts\irodori\.venv\Scripts\python.exe --out tests/output/regression/my-batch
+    python tests/regression/run_batch.py --all --python .\tts\stream\.venv\Scripts\python.exe --out tests/output/regression/my-batch
 
 约束：不启动或重启任何服务，不联网，不写仓库内跟踪文件；每条命令的完整输出落在 <out>/<suite>.log。
 `--out` 只能落在 tests/output/ 之内（生成结果只写 tests/output/），越界或建不出来时报错并返回 2。

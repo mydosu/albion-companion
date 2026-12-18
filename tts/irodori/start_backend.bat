@@ -16,13 +16,13 @@ echo ============================================
 echo.
 rem Controlled voice caption: on by default, 2026-10-26.
 if not defined ALBION_VOICE_CAPTION set "ALBION_VOICE_CAPTION=1"
-rem 2026-12-17: engine switch ALBION_TTS_ENGINE (config/local.env):
-rem   irodori/v4 (default) = Irodori v4.1 on this .venv (unchanged)
-rem   v5                   = Irodori v5: same 9889 program on v5 own venv
+rem 2026-12-18: engine switch ALBION_TTS_ENGINE (config/local.env):
+rem   v5 (default, incl. empty/irodori/unknown) = Irodori v5 on v5 own venv
 rem                          (v5 dir default ..\irodori-v5; override ALBION_IRODORI_V5)
-set "IRODORI_PY=%~dp0.venv\Scripts\python.exe"
+rem   v4                   = explicit legacy v4.1 fallback on this .venv
 set "IRODORI_V5_ROOT=%ALBION_IRODORI_V5%"
 if not defined IRODORI_V5_ROOT set "IRODORI_V5_ROOT=%~dp0..\irodori-v5"
-if /i "%ALBION_TTS_ENGINE%"=="v5" set "IRODORI_PY=%IRODORI_V5_ROOT%\.venv\Scripts\python.exe"
+set "IRODORI_PY=%IRODORI_V5_ROOT%\.venv\Scripts\python.exe"
+if /i "%ALBION_TTS_ENGINE%"=="v4" set "IRODORI_PY=%~dp0.venv\Scripts\python.exe"
 "%IRODORI_PY%" "%~dp0irodori_serve.py"
 if not defined ALBION_SILENT pause

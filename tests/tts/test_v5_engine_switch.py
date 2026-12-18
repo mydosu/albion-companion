@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""v5 引擎开关接进 9889（2026-12-17）：只加开关和 v5 合成腿，默认仍是 v4.1。
+"""v5 引擎开关接进 9889（2026-12-18 默认切到 v5）：v5 为默认，显式 v4 才走旧 v4.1 分支。
 
 锁这几件事（不联网、不用 GPU；合成腿/v5 运行时都是替身或纯函数）：
-  * `ALBION_TTS_ENGINE`：默认 v4、v5 才走 v5、非法值按 v4 且能看出「不合法」；
+  * `ALBION_TTS_ENGINE`：默认（含空值 / irodori / 非法值）走 v5、显式 `v4` 才走 v4.1、非法值能看出「不合法」；
   * v4.1 单元字段：`ALBION_VOICE_TAGS` 关着时整条链路字段集与改动前逐字节相同（没有
     `text_tagged`）；开着时桥写 `text_tagged`，9885 原样透传给 9889，v4.1 引擎忽略它；
   * v5 合成腿：文本优先 `text_tagged`、日文 caption 当 Style caption、四个 cfg/步数/时长倍率
@@ -61,24 +61,24 @@ def unit(**extra):
 
 
 class EngineSwitchTest(unittest.TestCase):
-    def test_default_is_v4(self):
-        self.assertEqual(TE.engine_name({}), "v4")
+    def test_default_is_v5(self):
+        self.assertEqual(TE.engine_name({}), "v5")
         self.assertTrue(TE.engine_known({}))
 
-    def test_irodori_and_v4_both_v4(self):
-        for raw in ("irodori", "IRODORI", " v4 ", "irodori"):
+    def test_irodori_and_v5_both_v5(self):
+        for raw in ("irodori", "IRODORI", "v5", " V5 "):
+            self.assertEqual(TE.engine_name({"ALBION_TTS_ENGINE": raw}), "v5", raw)
+            self.assertTrue(TE.engine_known({"ALBION_TTS_ENGINE": raw}), raw)
+
+    def test_explicit_v4_selects_v4(self):
+        for raw in ("v4", " V4 "):
             self.assertEqual(TE.engine_name({"ALBION_TTS_ENGINE": raw}), "v4", raw)
             self.assertTrue(TE.engine_known({"ALBION_TTS_ENGINE": raw}), raw)
 
-    def test_v5_selects_v5(self):
-        self.assertEqual(TE.engine_name({"ALBION_TTS_ENGINE": "v5"}), "v5")
-        self.assertEqual(TE.engine_name({"ALBION_TTS_ENGINE": " V5 "}), "v5")
-        self.assertTrue(TE.engine_known({"ALBION_TTS_ENGINE": "v5"}))
-
-    def test_illegal_values_fall_back_to_v4_and_are_reported(self):
+    def test_illegal_values_fall_back_to_v5_and_are_reported(self):
         for raw in ("v6", "nope", "gsv", "irodori-v5"):
             env = {"ALBION_TTS_ENGINE": raw}
-            self.assertEqual(TE.engine_name(env), "v4", raw)
+            self.assertEqual(TE.engine_name(env), "v5", raw)
             self.assertFalse(TE.engine_known(env), "非法值要能被调用方看出来并打日志：%r" % raw)
 
 
@@ -327,7 +327,7 @@ class TextTaggedChainTest(unittest.TestCase):
         self.assertNotIn("🥱", seg5["text_tagged"])
         self.assertNotIn("😊", seg5["text_tagged"])
 
-        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "irodori", "ALBION_VOICE_TAGS": "0",
+        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v4", "ALBION_VOICE_TAGS": "0",
                                           "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}):
             svc4 = B2.PrepareService(None)
             req4 = B2.PrepareRequest("s_v4", 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
@@ -493,15 +493,16 @@ class StreamEngineConfigTest(unittest.TestCase):
 
 class SegMaxTest(unittest.TestCase):
     def test_default_v4_is_60_v5_is_120(self):
-        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "irodori"}, clear=False):
+        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v4"}, clear=False):
             os.environ.pop("ALBION_JA_SEG_MAX", None)
             self.assertEqual(B2.ja_seg_max(), 60)
-        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v5"}, clear=False):
-            os.environ.pop("ALBION_JA_SEG_MAX", None)
-            self.assertEqual(B2.ja_seg_max(), 120)
+        for val in ("v5", "irodori", ""):
+            with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": val}, clear=False):
+                os.environ.pop("ALBION_JA_SEG_MAX", None)
+                self.assertEqual(B2.ja_seg_max(), 120, val)
 
     def test_env_override_wins_for_both_engines(self):
-        for engine in ("irodori", "v5"):
+        for engine in ("v4", "v5"):
             env = {"ALBION_TTS_ENGINE": engine, "ALBION_JA_SEG_MAX": "80"}
             self.assertEqual(B2.ja_seg_max(env), 80, engine)
         self.assertEqual(B2.ja_seg_max({"ALBION_TTS_ENGINE": "v5", "ALBION_JA_SEG_MAX": "x"}),

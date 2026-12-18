@@ -401,7 +401,7 @@ export function setupTray(params: {
           submenu: [
             ttsEngine() === 'gsv'
               ? { label: `Denia(GSV) 后端 :9880  ${sidecarUp[9880] ? '就绪' : '未就绪'}`, enabled: false }
-              : { label: `Irodori 后端 :9889  ${sidecarUp[9889] ? '就绪' : '未就绪'}`, enabled: false },
+              : { label: `Irodori(${ttsEngine()}) 后端 :9889  ${sidecarUp[9889] ? '就绪' : '未就绪'}`, enabled: false },
             { label: `TTS 桥 :9881  ${sidecarUp[9881] ? '就绪' : '未就绪'}`, enabled: false },
             { label: `耳·STT :9882  ${sidecarUp[9882] ? '就绪' : '未就绪'}`, enabled: false },
             { type: 'separator' },

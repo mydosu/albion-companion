@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 IRODORI = Path(__file__).resolve().parents[2] / "tts" / "irodori"
 sys.path.insert(0, str(IRODORI))
+import engine_v5
 import serve_v2
 import render_queue
 from fastapi.testclient import TestClient
@@ -24,9 +25,19 @@ class BackendWarmupTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("offline_irodori_backend", IRODORI / "irodori_serve.py")
         backend = importlib.util.module_from_spec(spec)
         cwd, paths = os.getcwd(), sys.path[:]
+        v5_ckpt = Path(engine_v5.config()["checkpoint"])
+        tok_lim_patch = (
+            patch.object(engine_v5.Engine, "token_limit", return_value=1024)
+            if not v5_ckpt.is_file()
+            else patch.dict(os.environ)
+        )
         try:
             with patch.dict(sys.modules, {"infer": SimpleNamespace(InferenceRuntime=Runtime)}), \
-                 patch.object(render_queue, "TOKEN_COUNT", None), patch.dict(os.environ):
+                 patch.object(render_queue, "TOKEN_COUNT", None), \
+                 patch.object(render_queue, "TOKEN_LIMIT", render_queue.TOKEN_LIMIT), \
+                 patch.object(render_queue, "MALE_GUARD_MODE", render_queue.MALE_GUARD_MODE), \
+                 patch.object(render_queue, "MAX_TEXT_CHARS", render_queue.MAX_TEXT_CHARS), \
+                 patch.dict(os.environ), tok_lim_patch:
                 spec.loader.exec_module(backend)
         finally:
             os.chdir(cwd)

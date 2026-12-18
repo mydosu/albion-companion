@@ -3,7 +3,7 @@
 
 只读：会调用真实的翻译桥和后端（花少量翻译额度），不改任何服务。
 
-用法（用 tts/irodori/.venv 的 python）::
+用法（用 tts/stream/.venv 的 python）::
 
     python tests/tts/probes/stream_rhythm_probe.py --out tests/output/xxx --tag A \
         --text "指挥官，今天辛苦了。实验做完了吗？……做完的话，就早点休息吧。"

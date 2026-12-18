@@ -4,7 +4,7 @@
 
 只读：只 POST /v2/render/open、/v2/render、/v2/render/close，不重启、不改服务。
 
-用法（用 tts/irodori/.venv 的 python）::
+用法（用 tts/stream/.venv 的 python）::
 
     python tests/tts/probes/tts_tail_probe.py --out tests/output/tts-tail-20261026 \
         --raw-dir raw --shape-dir shape-before

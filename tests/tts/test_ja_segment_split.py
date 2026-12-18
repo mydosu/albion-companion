@@ -11,9 +11,11 @@
 切点：① 不超过上限的**最后一个句末**（。！？!?）；② 没有就取不超过上限、离中点最近的逗号
 （、，,）；③ 都没有就不切；④ 每段至少 8 字，碎片并回相邻段；⑤ 超长递归再切。
 """
+import os
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tts" / "irodori"))
@@ -34,46 +36,46 @@ def lens(pieces):
 
 class SplitTextTest(unittest.TestCase):
     def test_b11_splits_and_keeps_last_clause(self):
-        pieces = B._ja_split_text(B11)
+        pieces = B._ja_split_text(B11, limit=60)
         self.assertEqual(B._ja_spoken_len(B11), 87)
         self.assertEqual(len(pieces), 2, "87 字 / 上限 60 ⇒ 两段")
         self.assertEqual(lens(pieces), [35, 52])
         # 第二个逗号在 72 字处（> 上限 60），所以只能切在第一个逗号「…消費したり、」
         self.assertTrue(pieces[0].endswith("消費したり、"))
         self.assertIn("イライラしてしまいますね。", pieces[1])
-        self.assertTrue(all(n <= B.JA_SEG_MAX for n in lens(pieces)))
+        self.assertTrue(all(n <= 60 for n in lens(pieces)))
 
     def test_b12_splits_at_sentence_ends(self):
-        pieces = B._ja_split_text(B12)
+        pieces = B._ja_split_text(B12, limit=60)
         self.assertEqual(len(pieces), 3, "句末切两刀 ⇒ 33/41/23")
         self.assertEqual(lens(pieces), [33, 41, 23])
         self.assertTrue(pieces[-1].endswith("軽快に動くようになりますよ。"))
-        self.assertTrue(all(n <= B.JA_SEG_MAX for n in lens(pieces)))
+        self.assertTrue(all(n <= 60 for n in lens(pieces)))
 
     def test_short_text_untouched(self):
         text = "行ってらっしゃいませ、指揮官。"
-        self.assertEqual(B._ja_split_text(text), [text])
+        self.assertEqual(B._ja_split_text(text, limit=60), [text])
 
     def test_long_text_without_punctuation_untouched(self):
         text = "あ" * 90                      # 没有句末也没有逗号 ⇒ 不切
-        self.assertEqual(B._ja_split_text(text), [text])
+        self.assertEqual(B._ja_split_text(text, limit=60), [text])
 
     def test_recursive_split_respects_limit(self):
         text = B12 * 3                        # 291 字，句末足够多
-        pieces = B._ja_split_text(text)
+        pieces = B._ja_split_text(text, limit=60)
         self.assertGreater(len(pieces), 3)
-        self.assertTrue(all(n <= B.JA_SEG_MAX for n in lens(pieces)), lens(pieces))
+        self.assertTrue(all(n <= 60 for n in lens(pieces)), lens(pieces))
 
     def test_tiny_piece_merges_back(self):
         text = "あ" * 55 + "。" + "い。"     # 第二段只有 1 个字 ⇒ 并回
-        self.assertEqual(len(B._ja_split_text(text)), 1)
+        self.assertEqual(len(B._ja_split_text(text, limit=60)), 1)
 
 
 class SplitSegmentsTest(unittest.TestCase):
     def test_segments_keep_fields_and_renumber(self):
         segs = [{"sub_index": 0, "text": B11, "emotion": {"v": 1}, "voice_caption": "c"},
                 {"sub_index": 1, "text": "行ってらっしゃいませ、指揮官。"}]
-        out = B._split_ja_segments(segs)
+        out = B._split_ja_segments(segs, limit=60)
         self.assertEqual([s["sub_index"] for s in out], [0, 1, 2])
         self.assertEqual([B._ja_spoken_len(s["text"]) for s in out], [35, 52, 13])
         # 切出来的子段沿用原段的 emotion / voice_caption
@@ -85,11 +87,12 @@ class SplitSegmentsTest(unittest.TestCase):
         """接线：prepare 的 ja_segments 带出多个子段，sub_index 连续。"""
         svc = B.PrepareService(None)
         req = B.PrepareRequest("s", 1, "u1", "albion", (0, 5), "中文原文。")
-        res = svc._ready(req, [B11], 0.0, True, None)
+        with patch.object(B, "JA_SEG_MAX", 60):
+            res = svc._ready(req, [B11], 0.0, True, None)
         self.assertEqual(res.status, "ready")
         self.assertEqual(len(res.ja_segments), 2)
         self.assertEqual([s["sub_index"] for s in res.ja_segments], [0, 1])
-        self.assertTrue(all(B._ja_spoken_len(s["text"]) <= B.JA_SEG_MAX
+        self.assertTrue(all(B._ja_spoken_len(s["text"]) <= 60
                             for s in res.ja_segments))
 
 

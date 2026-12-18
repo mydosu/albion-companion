@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """耳朵（ear/whisper_serve.py）离线单测：mock 模型，不加载 funasr/whisper。
 
-用法（要 fastapi + httpx；用 tts/irodori/.venv 的解释器，ear/.venv 里没有 httpx）:
+用法（要 fastapi + httpx；用 tts/stream/.venv 的解释器，ear/.venv 里没有 httpx）:
   python tests/ear/test_ear_offline.py -v   （系统 Python 即可，mock 掉模型）
 
 覆盖：加载失败回 503 且 /health 带出错误；加载成功后正常识别；

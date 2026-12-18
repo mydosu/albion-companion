@@ -17,7 +17,10 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tts" / "irodori"))
 
-import irodori_tts.inference_runtime as RT  # noqa: E402
+try:
+    import irodori_tts.inference_runtime as RT  # noqa: E402
+except ModuleNotFoundError:
+    RT = None
 
 SR = 24000
 HOP = 1200                      # 1 帧 = 50ms；0.6s 的余量 = 12 帧整
@@ -39,6 +42,7 @@ def legacy_steps(pred_frames, duration_scale, min_seconds, max_seconds, sr=SR, h
     return max(min_frames, min(max_frames, steps))
 
 
+@unittest.skipIf(RT is None, "需要 torch / irodori_tts（轻量服务 venv 不含 torch）")
 class MarginTest(unittest.TestCase):
     def test_margin_adds_expected_frames(self):
         """MARGIN=0.6 ⇒ 步数正好多 ceil(0.6*sr/hop) = 12 帧（这里是整帧，所以是精确值）。"""

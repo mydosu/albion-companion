@@ -13,7 +13,7 @@
   ④ 开关关：与冻结的 v4 输出逐字段相等；另做**反事实**：把旧坏行为放回去，本文件的断言必须变红。
 
 跑法（在仓库根目录下）：
-    tts/irodori/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p "test_emotion_*.py" -v
+    tts/stream/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p "test_emotion_*.py" -v
 """
 import asyncio
 import copy

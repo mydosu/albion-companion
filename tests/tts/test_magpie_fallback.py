@@ -195,6 +195,7 @@ class MagpieFallback(unittest.TestCase):
                 patch.object(bridge, "MAGPIE_BUDGET", 55.0), \
                 patch.object(bridge, "_mono", side_effect=mono), \
                 patch.object(bridge, "_sleep", side_effect=sleep), \
+                patch("time.time", side_effect=mono), \
                 patch.object(bridge, "_magpie_once", side_effect=fake_once):
             r0 = asyncio.run(svc._translate_unit(self._mk_req("u:0", "指挥官，辛苦啦。"), time.monotonic()))
             t_after_r0 = clock[0] - 1000.0
@@ -245,6 +246,7 @@ class MagpieFallback(unittest.TestCase):
                 patch.object(bridge, "MAGPIE_BUDGET", 55.0), \
                 patch.object(bridge, "_mono", side_effect=mono), \
                 patch.object(bridge, "_sleep", side_effect=sleep), \
+                patch("time.time", side_effect=mono), \
                 patch.object(bridge, "_magpie_once", side_effect=fake_once):
             r0 = asyncio.run(svc._translate_unit(self._mk_req("u:0", "第一句。"), time.monotonic()))
             elapsed = clock[0] - 1000.0
@@ -294,6 +296,7 @@ class MagpieFallback(unittest.TestCase):
                 patch.object(bridge, "MAGPIE_BUDGET", 55.0), \
                 patch.object(bridge, "_mono", side_effect=mono), \
                 patch.object(bridge, "_sleep", side_effect=sleep), \
+                patch("time.time", side_effect=mono), \
                 patch.object(bridge, "_magpie_once", side_effect=fake_once):
             r0 = asyncio.run(svc._translate_unit(self._mk_req("u:0", "第一句。"), time.monotonic()))
             u0_elapsed = clock[0] - 1000.0
@@ -332,6 +335,7 @@ class MagpieFallback(unittest.TestCase):
                 patch.object(bridge, "MAGPIE_BUDGET", 55.0), \
                 patch.object(bridge, "_mono", side_effect=mono), \
                 patch.object(bridge, "_sleep", side_effect=sleep), \
+                patch("time.time", side_effect=mono), \
                 patch.object(bridge, "_magpie_once", side_effect=fake_once):
             self.assertEqual(bridge.to_japanese_ex("测试。"), ("", None))
 

@@ -2,7 +2,7 @@
 """v3 情绪条件化：契约与回归测试（纯 CPU、不联网、不加载模型）。
 
 跑法（在仓库根目录下）：
-    tts/irodori/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p test_emotion_*.py -v
+    tts/stream/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p test_emotion_*.py -v
 
 覆盖三件事：
   ① v2 旧路径**逐字节没变**（黄金哈希；这是"可回滚"的前提）；

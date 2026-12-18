@@ -12,9 +12,9 @@ if "%ALBION_SHOW_CONSOLES%"=="1" set "CONSOLE_FLAG=-Visible"
 if not defined CONSOLE_FLAG set "ALBION_SILENT=1"
 if not exist "%WIFE%\logs" mkdir "%WIFE%\logs"
 
-rem TTS 引擎二选一：irodori（默认，:9889 五船日语特化）或 gsv（:9880 Denia 中文角色）
-if not defined ALBION_TTS_ENGINE set "ALBION_TTS_ENGINE=irodori"
-if /i not "!ALBION_TTS_ENGINE!"=="gsv" if /i not "!ALBION_TTS_ENGINE!"=="v5" set "ALBION_TTS_ENGINE=irodori"
+rem TTS 引擎二选一：v5（默认，:9889 五船日语特化；显式 v4 走旧 v4.1）或 gsv（:9880 Denia 中文角色）
+if not defined ALBION_TTS_ENGINE set "ALBION_TTS_ENGINE=v5"
+if /i not "!ALBION_TTS_ENGINE!"=="gsv" if /i not "!ALBION_TTS_ENGINE!"=="v4" set "ALBION_TTS_ENGINE=v5"
 
 rem 系统 Python：眼睛采集端和自检只用标准库，ALBION_PYTHON 优先，否则 PATH 上的 python
 set "SYS_PY=python"
@@ -27,8 +27,8 @@ echo   TTS 引擎：%ALBION_TTS_ENGINE%（config\local.env 的 ALBION_TTS_ENGINE）
 echo ==========================================
 echo.
 
-rem 1) TTS 后端：config\local.env 的 ALBION_TTS_ENGINE 二选一（irodori 默认 / gsv）
-rem    irodori = Irodori 五船日语特化 :9889（加载约 15 秒）
+rem 1) TTS 后端：config\local.env 的 ALBION_TTS_ENGINE 二选一（v5 默认 / gsv；显式 v4 走旧 v4.1）
+rem    v5      = Irodori v5 五船日语特化 :9889（加载约 15 秒）
 rem    gsv     = Denia 中文角色 :9880（tts\gsv\start_denia.bat，首句慢）
 if /i "!ALBION_TTS_ENGINE!"=="gsv" (
   call :check 9880
@@ -42,7 +42,7 @@ if /i "!ALBION_TTS_ENGINE!"=="gsv" (
 ) else (
   call :check 9889
   if !PORTFREE!==1 (
-    echo [1/6] 启动 TTS 后端 :9889（irodori 引擎）...
+    echo [1/6] 启动 TTS 后端 :9889（!ALBION_TTS_ENGINE! 引擎）...
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0silent_run.ps1" !CONSOLE_FLAG! -Bat "%WIFE%\tts\irodori\start_backend.bat" -Log "%WIFE%\logs\irodori.log"
     set NEED_BRIDGE=1
   ) else (
@@ -138,7 +138,7 @@ echo ---- 等模型加载, 然后自检（最多 90 秒）----
 echo.
 echo 服务都在后台静默跑; 想全关掉, 双击 一键关闭.bat.
 echo 单独启动: 进 tts\irodori 或 tts\gsv 或 ear / eyes / widget 目录双击对应的 .bat.
-echo TTS 二选一: 改 config\local.env 的 ALBION_TTS_ENGINE=irodori（:9889 日语特化）或 gsv（:9880 中文 Denia）, 重启后生效.
+echo TTS 二选一: 改 config\local.env 的 ALBION_TTS_ENGINE=v5（:9889 日语特化）或 gsv（:9880 中文 Denia）, 重启后生效.
 echo.
 endlocal
 exit /b

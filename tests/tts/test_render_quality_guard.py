@@ -343,6 +343,10 @@ class AudioNoteTest(unittest.TestCase):
             os.environ.pop("TTS_PRED_MARGIN_S", None)
             self.assertTrue(RQ._audio_note(self._job("あ"), {"sr": SR, "wave": wave})
                             .endswith("margin=0.00s"))
+            try:
+                from irodori_tts.inference_runtime import pred_margin_seconds  # noqa: F401
+            except ModuleNotFoundError:
+                self.skipTest("需要 torch / irodori_tts（轻量服务 venv 不含 torch）")
             os.environ["TTS_PRED_MARGIN_S"] = "0.6"
             self.assertTrue(RQ._audio_note(self._job("あ"), {"sr": SR, "wave": wave})
                             .endswith("margin=0.60s"))

@@ -26,12 +26,12 @@ AUDIO_ROOT = os.environ.get("ALBION_REF_AUDIO") or os.path.join(os.path.dirname(
 SHIPS = ("albion", "taihou", "shinano", "brest", "jinshi")
 DEFAULT_SHIP = os.environ.get("TTS_DEFAULT_VOICE", "albion").strip().lower() or "albion"  # 换角色：设此环境变量，默认 albion
 
-# 2026-12-17：引擎开关（config/local.env 的 ALBION_TTS_ENGINE）：v4.1（默认）或 v5。
-# 默认值一个字节都不动；非法值按 v4.1 并打一行日志（配置项见 config/local.env.example）。
+# 2026-12-18：引擎开关（config/local.env 的 ALBION_TTS_ENGINE）：v5（默认）或显式 v4（v4.1 回退）。
+# 未知/空/irodori 按 v5 并打一行日志（配置项见 config/local.env.example）。
 import tts_engine
 ENGINE = tts_engine.engine_name()
 if not tts_engine.engine_known():
-    print("[irodori] 未知 ALBION_TTS_ENGINE=%r，按 v4.1 跑（合法值：irodori / v4 / v5）"
+    print("[irodori] 未知 ALBION_TTS_ENGINE=%r，按 v5 跑（合法值：v5 / irodori / v4）"
           % tts_engine.engine_raw(), flush=True)
 
 

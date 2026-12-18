@@ -149,13 +149,32 @@ class Launchers(unittest.TestCase):
         self.assert_services(rows, True)
 
     # ---- TTS 二选一（ALBION_TTS_ENGINE） ------------------------------------
-    def test_default_engine_is_irodori(self):
+    def test_default_engine_is_v5(self):
         out, rows = self.run_entry("launch/start_all.bat", "dev")
         bats = [Path(r["Bat"]).name for r in rows if r["Bat"]]
         self.assertEqual(bats, ["start_backend.bat", "start_bridge.bat", "start_stream.bat", "start_ear.bat"])
         self.assertIn("9889", self.checks())                     # 只探 Irodori
         self.assertNotIn("9880", self.checks())
-        self.assertIn("启动 TTS 后端 :9889", out)
+        self.assertIn("启动 TTS 后端 :9889（v5 引擎）", out)
+
+    def test_irodori_and_unknown_fall_back_to_v5(self):
+        (self.root / "config").mkdir(exist_ok=True)
+        for val in ("irodori", "bad-engine"):
+            (self.root / "config" / "local.env").write_text(f"ALBION_TTS_ENGINE={val}\n", encoding="utf-8")
+            self.records.unlink(missing_ok=True)
+            (self.root / "checks.txt").unlink(missing_ok=True)
+            out, rows = self.run_entry("launch/start_all.bat", "dev")
+            bats = [Path(r["Bat"]).name for r in rows if r["Bat"]]
+            self.assertEqual(bats, ["start_backend.bat", "start_bridge.bat", "start_stream.bat", "start_ear.bat"], val)
+            self.assertIn("启动 TTS 后端 :9889（v5 引擎）", out, val)
+
+    def test_explicit_v4_keeps_v4_branch(self):
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "local.env").write_text("ALBION_TTS_ENGINE=v4\n", encoding="utf-8")
+        out, rows = self.run_entry("launch/start_all.bat", "dev")
+        bats = [Path(r["Bat"]).name for r in rows if r["Bat"]]
+        self.assertEqual(bats, ["start_backend.bat", "start_bridge.bat", "start_stream.bat", "start_ear.bat"])
+        self.assertIn("启动 TTS 后端 :9889（v4 引擎）", out)
 
     def test_gsv_engine_starts_denia_and_skips_irodori(self):
         (self.root / "config").mkdir(exist_ok=True)
@@ -188,7 +207,7 @@ class Launchers(unittest.TestCase):
 
     def test_env_example_documents_engine_switch(self):
         text = (ROOT / "config/local.env.example").read_text(encoding="utf-8")
-        self.assertIn("ALBION_TTS_ENGINE=irodori", text)
+        self.assertIn("ALBION_TTS_ENGINE=v5", text)
         self.assertIn("ALBION_GSV_DEVICE=cuda", text)
         self.assertNotIn("ALBION_START_DENIA", text)
         start_all = (ROOT / "launch/start_all.bat").read_bytes().decode("gbk")

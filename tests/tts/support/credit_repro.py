@@ -5,7 +5,7 @@
 服务端看到的是「一直没有播放进度」；若此刻它正要发下一段（待播余额超窗口），
 等满 credit_wait(5s) 就判 StalledCredit 砍单元。
 
-跑法： tts/irodori/.venv/Scripts/python.exe -B tests/tts/support/credit_repro.py
+跑法： tts/stream/.venv/Scripts/python.exe -B tests/tts/support/credit_repro.py
 退出码：0 = 全单元都收到（正常）；1 = 被砍（复现成功）
 """
 import asyncio

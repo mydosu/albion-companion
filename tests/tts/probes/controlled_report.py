@@ -8,7 +8,7 @@
 另外报坏音条数、可测条数（同 bench 口径：|均值| 超过噪声底与最小阈值，且两个 seed 同号）。
 
 用法（仓库根）：
-    tts/irodori/.venv/Scripts/python.exe -B tests/tts/probes/controlled_report.py \\
+    tts/stream/.venv/Scripts/python.exe -B tests/tts/probes/controlled_report.py \\
         --metrics tests/output/tts-controlled-caption-20261026/metrics.json
 """
 import argparse

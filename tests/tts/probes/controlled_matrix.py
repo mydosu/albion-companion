@@ -10,7 +10,7 @@
 不用起服务、不用花翻译调用；场景标签 → 提示的映射写死在 `SCENE_CUES`，一眼可核。
 
 用法（仓库根）：
-    tts/irodori/.venv/Scripts/python.exe -B tests/tts/probes/controlled_matrix.py \\
+    tts/stream/.venv/Scripts/python.exe -B tests/tts/probes/controlled_matrix.py \\
         > tests/tts/data/emotion_scene_bridge_20261026.json
 """
 import json

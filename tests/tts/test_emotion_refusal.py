@@ -17,7 +17,7 @@ cfg=3.2` —— "明るく、弾んだ声で" 说出的拒绝、"声を張り上
 
 纯 CPU、离线、不加载模型、不联网、不碰 GPU。
 跑法（在仓库根目录下）：
-    tts/irodori/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p "test_emotion_*.py" -v
+    tts/stream/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p "test_emotion_*.py" -v
 """
 import asyncio
 import copy

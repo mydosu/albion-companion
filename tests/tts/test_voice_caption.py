@@ -45,8 +45,8 @@ import session_text as ST     # noqa: E402
 import stream_server as SS    # noqa: E402
 import voice_caption as VC   # noqa: E402
 
-ON = {VC.VOICE_CAPTION_ENV: "1", VC.VOICE_EMOJI_ENV: "1"}
-OFF = {VC.VOICE_CAPTION_ENV: "0", VC.VOICE_EMOJI_ENV: "0"}
+ON = {"ALBION_TTS_ENGINE": "v4", VC.VOICE_CAPTION_ENV: "1", VC.VOICE_EMOJI_ENV: "1"}
+OFF = {"ALBION_TTS_ENGINE": "v4", VC.VOICE_CAPTION_ENV: "0", VC.VOICE_EMOJI_ENV: "0"}
 
 
 def req(unit_id="u0", speech="今天有点累了", raw=None, session="s1", gen=1, prefix=""):

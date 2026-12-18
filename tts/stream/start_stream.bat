@@ -5,4 +5,4 @@ call "%~dp0..\..\launch\load_env.bat"
 set PYTHONIOENCODING=utf-8
 set ALBION_PLAN_VERSION=4
 cd /d %~dp0
-"..\irodori\.venv\Scripts\python.exe" -u stream_server.py
+"%~dp0.venv\Scripts\python.exe" -u stream_server.py

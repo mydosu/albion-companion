@@ -1,12 +1,12 @@
 // 阿尔比恩桌宠 · 本机语音模块（模块A）随壳自启
 //
 // 壳起来时顺手把本机服务拉起来（端口已在跑就跳过 → 和用户自己双击的 bat 幂等共存）：
-//   :9881 TTS 桥（含中文→日语翻译层）   :9882 耳朵（paraformer-zh）
-//   :9889 Irodori 后端（5 船 TTS；只在 ALBION_TTS_ENGINE=irodori 时拉，
+//   :9881 TTS 桥（含中文→日语翻译层，跑在 tts/stream/.venv）   :9882 耳朵（paraformer-zh）
+//   :9889 Irodori 后端（5 船 TTS；默认 v5 用 tts/irodori-v5/.venv，显式 v4 用 tts/irodori/.venv，
 //         gsv 模式不拉它 —— 中文 Denia :9880 由 launch/start_all.bat 或 tts/gsv/start_denia.bat 负责）
 // 退出时只杀「本进程拉起来的」那些，用户在别的窗口里跑的实例一律不碰。
 //
-// 路径可用环境变量覆盖（打包时要用）：ALBION_IRODORI_DIR / ALBION_EAR_DIR / ALBION_SIDECARS=0 关掉整套。
+// 路径可用环境变量覆盖（打包时要用）：ALBION_IRODORI_DIR / ALBION_IRODORI_V5 / ALBION_STREAM_DIR / ALBION_EAR_DIR / ALBION_SIDECARS=0 关掉整套。
 
 import type { ChildProcess } from 'node:child_process'
 
@@ -38,6 +38,8 @@ interface Sidecar {
  */
 export interface SidecarDirs {
   irodoriDir: string
+  irodoriV5Dir: string
+  streamDir: string
   earDir: string
   pythonExe: string
 }
@@ -97,10 +99,14 @@ function readLocalEnv(key: string): string | undefined {
   return undefined
 }
 
-/** TTS 引擎二选一：irodori（默认，:9889）或 gsv（Denia :9880）。认不出的值按 irodori。 */
-export function ttsEngine(): 'irodori' | 'gsv' {
-  const raw = process.env.ALBION_TTS_ENGINE ?? readLocalEnv('ALBION_TTS_ENGINE') ?? 'irodori'
-  return raw.trim().toLowerCase() === 'gsv' ? 'gsv' : 'irodori'
+/** TTS 引擎：v5（默认，含空值/irodori/未知值）、显式 v4（v4.1 回退）或 gsv（Denia :9880）。 */
+export function ttsEngine(): 'v5' | 'v4' | 'gsv' {
+  const raw = (process.env.ALBION_TTS_ENGINE ?? readLocalEnv('ALBION_TTS_ENGINE') ?? 'v5').trim().toLowerCase()
+  if (raw === 'gsv')
+    return 'gsv'
+  if (raw === 'v4')
+    return 'v4'
+  return 'v5'
 }
 
 export function sidecarDirs(): SidecarDirs {
@@ -111,6 +117,10 @@ export function sidecarDirs(): SidecarDirs {
   return {
     irodoriDir: process.env.ALBION_IRODORI_DIR || cfg.irodoriDir
       || (bundled && existsSync(join(bundled, 'irodori')) ? join(bundled, 'irodori') : join(repoRoot(), 'tts', 'irodori')),
+    irodoriV5Dir: process.env.ALBION_IRODORI_V5 || cfg.irodoriV5Dir
+      || (bundled && existsSync(join(bundled, 'irodori-v5')) ? join(bundled, 'irodori-v5') : join(repoRoot(), 'tts', 'irodori-v5')),
+    streamDir: process.env.ALBION_STREAM_DIR || cfg.streamDir
+      || (bundled && existsSync(join(bundled, 'stream')) ? join(bundled, 'stream') : join(repoRoot(), 'tts', 'stream')),
     earDir,
     // 耳朵用自己的 uv 环境（CPU 版 torch + funasr，见 ear/pyproject.toml），不再借 GSV 的 runtime
     pythonExe: process.env.ALBION_EAR_PYTHON || process.env.ALBION_GSV_PYTHON || cfg.pythonExe
@@ -119,15 +129,18 @@ export function sidecarDirs(): SidecarDirs {
 }
 
 function sidecars(): Sidecar[] {
-  const { irodoriDir: IRODORI_DIR, earDir: EAR_DIR, pythonExe: GSV_PY } = sidecarDirs()
+  const { irodoriDir: IRODORI_DIR, irodoriV5Dir: IRODORI_V5_DIR, streamDir: STREAM_DIR, earDir: EAR_DIR, pythonExe: GSV_PY } = sidecarDirs()
+  const engine = ttsEngine()
   const list: Sidecar[] = []
   // TTS 二选一：gsv 模式只拉桥（Denia :9880 由 launch/start_all.bat 或 tts/gsv/start_denia.bat 负责），
   // 不再顺手拉起 Irodori —— 否则两个后端会同时吃显存。
-  if (ttsEngine() === 'irodori') {
+  if (engine !== 'gsv') {
     list.push({
-      name: 'Irodori 后端',
+      name: engine === 'v4' ? 'Irodori v4 后端' : 'Irodori v5 后端',
       port: 9889,
-      exe: `${IRODORI_DIR}/.venv/Scripts/python.exe`,
+      exe: engine === 'v4'
+        ? join(IRODORI_DIR, '.venv', 'Scripts', 'python.exe')
+        : join(IRODORI_V5_DIR, '.venv', 'Scripts', 'python.exe'),
       args: ['-u', 'irodori_serve.py'],
       cwd: IRODORI_DIR,
     })
@@ -136,7 +149,7 @@ function sidecars(): Sidecar[] {
     {
       name: 'TTS 桥',
       port: 9881,
-      exe: `${IRODORI_DIR}/.venv/Scripts/python.exe`,
+      exe: join(STREAM_DIR, '.venv', 'Scripts', 'python.exe'),
       args: ['-u', 'bridge.py'],
       cwd: IRODORI_DIR,
     },

@@ -251,7 +251,7 @@ class SegmentSplitTagsTest(unittest.TestCase):
             {"tag": "<whisper>", "pos": 30, "end": 45, "kind": "range"},
         ]
         with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
-            out = B._split_ja_segments([{"sub_index": 0, "text": full, "emotion": {"voice_tags": tags}}])
+            out = B._split_ja_segments([{"sub_index": 0, "text": full, "emotion": {"voice_tags": tags}}], limit=60)
         self.assertEqual(len(out), 2)
         self.assertEqual(out[0]["text"], p1)
         self.assertEqual(out[1]["text"], p2)
@@ -268,7 +268,7 @@ class SegmentSplitTagsTest(unittest.TestCase):
             {"tag": "[cheerful, excited]", "pos": 35, "kind": "tone"},
         ]
         with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
-            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}])
+            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}], limit=60)
         self.assertEqual(out[0]["text_tagged"], "[calm, composed]" + p1)
         self.assertEqual(out[1]["text_tagged"], "[cheerful, excited]" + p2)
 
@@ -277,7 +277,7 @@ class SegmentSplitTagsTest(unittest.TestCase):
         p2 = "い" * 35 + "。"
         tags = [{"tag": "[soft sigh]", "pos": 5, "kind": "sound"}]
         with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
-            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}])
+            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}], limit=60)
         self.assertIn("text_tagged", out[0])
         self.assertNotIn("text_tagged", out[1])
 
@@ -291,7 +291,7 @@ class SegmentSplitTagsTest(unittest.TestCase):
             {"tag": "[tearful, trembling]", "pos": 55, "kind": "tone"},
         ]
         with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
-            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}])
+            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}], limit=60)
         # p2 原本有 carried [calm, composed] + [soft inhalation] + <whisper> + [tearful, trembling] = 4 个
         # 上限 3：两个 tone 优先保留，剩下 1 个给更靠前的 [soft inhalation]
         _, p2_tags = VT.split(out[1]["text_tagged"])
@@ -648,7 +648,7 @@ class SoundFallbackTest(unittest.TestCase):
         ]
         all_tags = VT.apply_sound_fallback(full, tags)
         with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
-            out = B._split_ja_segments([{"sub_index": 0, "text": full, "emotion": {"voice_tags": all_tags}}])
+            out = B._split_ja_segments([{"sub_index": 0, "text": full, "emotion": {"voice_tags": all_tags}}], limit=60)
         self.assertEqual(len(out), 2)
         self.assertIn("[soft breathy giggle]", out[1]["text_tagged"])
         for seg in out:

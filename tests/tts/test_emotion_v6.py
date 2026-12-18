@@ -19,7 +19,7 @@
   ④ **反事实**：把旧行为放回去，本文件的断言必须变红。
 
 跑法（在仓库根目录下）：
-    tts/irodori/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p "test_emotion_*.py"
+    tts/stream/.venv/Scripts/python.exe -B -m unittest discover -s tests/tts -p "test_emotion_*.py"
 """
 import asyncio
 import contextlib
