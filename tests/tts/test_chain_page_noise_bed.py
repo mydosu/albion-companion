@@ -6,15 +6,37 @@
 （1s 均匀噪声循环、播放时起、停播/结束后 0.25s 停）的 Web Audio 脚本拼进页面。
 这里只锁脚本内容，不写页面、不碰音频。
 """
+import inspect
+import io
+import math
 import pathlib
 import sys
 import tempfile
 import unittest
+import wave
+
+import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "tts" / "eval"))
 
 import chain_page as CP  # noqa: E402
+
+
+def _make_wav_with_zero_gaps(sr=48000):
+    """合成一段类似 D01 两段拼接的 16-bit PCM WAV：有声 0.3s + 段间全零 0.8s + 有声 0.3s + 尾全零 0.7s。"""
+    t = np.arange(int(0.3 * sr), dtype=np.float64) / sr
+    tone = np.rint(np.sin(2.0 * np.pi * 440.0 * t) * 0.25 * 32767.0).astype("<i2")
+    gap_mid = np.zeros(int(0.8 * sr), dtype="<i2")
+    gap_tail = np.zeros(int(0.7 * sr), dtype="<i2")
+    pcm = np.concatenate([tone, gap_mid, tone, gap_tail])
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
 
 
 class NoiseBedScriptTest(unittest.TestCase):
@@ -33,6 +55,14 @@ class NoiseBedScriptTest(unittest.TestCase):
         self.assertIn("refresh();", js)
         self.assertIn("navigator.clipboard", js)
 
+    def test_stop_noise_bed_guards_against_clip_switch_pause(self):
+        """A→B 切换时旧音频的 pause 事件不能在 B 正在播时把噪声底杀掉（#80）。"""
+        js = CP.page_js([{"q": 1, "id": "D01"}])
+        self.assertIn("anyAudioPlaying", js)
+        self.assertIn("!els[i].paused && !els[i].ended", js)
+        # stopNoiseBed 入口和 250ms 回调内都要拦
+        self.assertGreaterEqual(js.count("if (anyAudioPlaying()) return;"), 2)
+
     def test_noise_bed_is_last_and_does_not_break_page_js_format(self):
         """`PAGE_JS % json` 只吃一个占位符：噪声底必须拼在后面，不能被 % 格式化吃掉。"""
         js = CP.page_js([{"q": 1, "id": "D01"}])
@@ -45,6 +75,61 @@ class NoiseBedScriptTest(unittest.TestCase):
         """导入生成器只拿脚本，不许读写 tests/output 或重生成旧页面。"""
         self.assertTrue(callable(CP.main))
         self.assertIn("listen-chain-20261217", str(CP.PAGE))
+
+
+class BakeNoiseBedWavTest(unittest.TestCase):
+    """页面拷贝出的 WAV 副本必须全程烘入 -84 dBFS 噪声底，与 `<audio>` 同流输出（#80）。"""
+
+    def test_copy_wav_with_noise_bed_eliminates_digital_zeros(self):
+        sr = 48000
+        raw_wav = _make_wav_with_zero_gaps(sr=sr)
+        with tempfile.TemporaryDirectory(prefix="bed80_") as d:
+            src = pathlib.Path(d) / "src.wav"
+            dst = pathlib.Path(d) / "q01_B.wav"
+            src.write_bytes(raw_wav)
+            CP.copy_wav_with_noise_bed(src, dst)
+
+            # 1. 源文件必须一字节不动
+            self.assertEqual(src.read_bytes(), raw_wav)
+
+            # 2. 参数与帧数完全一致
+            with wave.open(str(dst), "rb") as w:
+                self.assertEqual((w.getnchannels(), w.getsampwidth(), w.getframerate()), (1, 2, sr))
+                out = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+            with wave.open(io.BytesIO(raw_wav), "rb") as w:
+                orig = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+            self.assertEqual(len(out), len(orig))
+
+            # 3. 段间 0.8s 与句尾 0.7s 不允许再出现任何 10ms 全零帧（杜绝 APO silent 切尾）
+            win = int(0.01 * sr)
+            frames = out[: (len(out) // win) * win].reshape(-1, win)
+            zero_frames = int(np.sum(np.max(np.abs(frames), axis=1) == 0.0))
+            self.assertEqual(zero_frames, 0, "烘入噪声底后不应残留任何 10ms 全零帧")
+
+            # 4. 尾部底噪 RMS 落在 -84 dBFS ±2 dB（听不见，且远低于 gap_shaper -55 dBFS 有声门限）
+            tail = out[-int(0.7 * sr):]
+            tail_db = 20.0 * math.log10(float(np.sqrt(np.mean(tail ** 2))))
+            self.assertGreater(tail_db, -86.0)
+            self.assertLess(tail_db, -82.0)
+
+            # 5. 有声段电平几乎不变（< 0.05 dB）
+            v_orig = 20.0 * math.log10(float(np.sqrt(np.mean(orig[:int(0.3 * sr)] ** 2))))
+            v_out = 20.0 * math.log10(float(np.sqrt(np.mean(out[:int(0.3 * sr)] ** 2))))
+            self.assertLess(abs(v_out - v_orig), 0.05)
+
+            # 6. 同输入确定性一致
+            dst2 = pathlib.Path(d) / "q01_B_2.wav"
+            CP.copy_wav_with_noise_bed(src, dst2)
+            self.assertEqual(dst.read_bytes(), dst2.read_bytes())
+
+    def test_bake_noise_bed_passthrough_on_non_wav(self):
+        self.assertEqual(CP.bake_noise_bed(b"not a wav"), b"not a wav")
+        self.assertEqual(CP.bake_noise_bed(b""), b"")
+
+    def test_main_uses_copy_wav_with_noise_bed(self):
+        src = inspect.getsource(CP.main)
+        self.assertIn("copy_wav_with_noise_bed(", src)
+        self.assertNotIn("shutil.copyfile(", src)
 
 
 class LeakCheckTest(unittest.TestCase):

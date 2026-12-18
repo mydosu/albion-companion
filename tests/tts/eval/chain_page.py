@@ -9,17 +9,23 @@
 扬声器 APO 遇全零会砍掉末 ~60 ms；生产壳 `shell/packages/stage-ui/src/libs/speech/
 streaming-playback.ts` 在播放期间用 Web Audio 垫一层 -84 dBFS 噪声（1 s 均匀噪声循环，
 播放时起、停播/结束后 0.25 s 停），盲听页裸 `<audio>` 原来没有 ⇒ 听起来像截尾。
-这里按同口径补上（只垫在页面播放期间，不碰 WAV 文件）。
+这里按同口径补上两层保险：① 页面拷贝出的 WAV 副本经 `copy_wav_with_noise_bed()` 全程烘入
+-84 dBFS 均匀噪声底（只改页面副本，不动生产/norm 原文件），与 `<audio>` 走同一条输出流、彻底消除
+段间与句尾数字全零；② `NOISE_BED_JS` 同时在 Web Audio 上垫底，且停播前检查是否还有其他 `<audio>`
+在播，避免 A→B 切换时旧音频的 `pause` 事件把噪声底提前杀掉（2026-12-18，#80）。
 """
 import datetime
 import hashlib
 import html
+import io
 import json
 import pathlib
 import random
 import re
-import shutil
 import sys
+import wave
+
+import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUT = ROOT / "tests" / "output" / "tts-v5-chain-20261217"
@@ -27,12 +33,19 @@ PAGE = ROOT / "tests" / "output" / "listen-chain-20261217"
 SEL = OUT / "selection.json"
 SEED = 20261217
 FORBIDDEN = ("v4", "v5", "irodori", "old", "new", "v41", "baseline")
+NOISE_BED_DBFS = -84.0
 
 # 口径照 `streaming-playback.ts`（NOISE_BED_DBFS / NOISE_BED_HOLD）：播放时在 destination 上
 # 垫一层 -84 dBFS 均匀噪声（RMS = peak/√3），停播/结束后 0.25 s 停，不挡浏览器静默时挂起声卡。
+# 2026-12-18（#80）：两处补漏——
+# 1. 切题/从 A 切到 B 时，`f` 上的 play 监听会调 `a.pause()`；旧版 `stopNoiseBed` 没查是否还有
+#    其他 `<audio>` 在播，250ms 后把 `_nbed` 杀掉，导致 B 全程无噪声底。现在停前先查 `anyAudioPlaying()`。
+# 2. `<audio>` 与独立 `AudioContext` 不是同一条 WASAPI 输出流（file:// 下 `createMediaElementSource`
+#    又会撞 CORS 静音），所以页面拷贝出的 WAV 同时用 `copy_wav_with_noise_bed()` 直接烘入同口径
+#    -84 dBFS 噪声底（只改页面副本，不动生产/norm 原文件），彻底消除段间与句尾数字全零。
 NOISE_BED_JS = """
 // 句尾噪声底（口径同生产壳 shell/.../streaming-playback.ts）：-84 dBFS 均匀噪声，1 s 循环；
-// 播放时起，停播/结束后 0.25s 停。避免裸 WAV 句尾精确数字零被扬声器 APO 砍掉末 ~60ms。
+// 播放时起，全部音频停播/结束后 0.25s 停。避免裸 WAV 句尾精确数字零被扬声器 APO 砍掉末 ~90ms。
 let _nctx = null, _nbed = null, _nstop = null;
 function noiseCtx() {
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -47,6 +60,13 @@ function noiseBuffer(ctx) {
   const peak = Math.pow(10, -84 / 20) * Math.sqrt(3);                // 均匀分布：RMS = peak/√3
   for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * peak;
   return buf;
+}
+function anyAudioPlaying() {
+  const els = document.querySelectorAll('audio');
+  for (let i = 0; i < els.length; i++) {
+    if (!els[i].paused && !els[i].ended) return true;
+  }
+  return false;
 }
 function startNoiseBed() {
   const ctx = noiseCtx();
@@ -63,9 +83,11 @@ function startNoiseBed() {
   } catch (e) { _nbed = null; }
 }
 function stopNoiseBed() {
+  if (anyAudioPlaying()) return;                                     // 切到另一条音频时旧条 pause 不许杀噪声底
   if (_nstop) { clearTimeout(_nstop); _nstop = null; }
   _nstop = setTimeout(function () {                                   // 停播/结束后 0.25s 停
     _nstop = null;
+    if (anyAudioPlaying()) return;
     const bed = _nbed; _nbed = null;
     if (!bed) return;
     try { bed.stop(0); } catch (e) {}
@@ -77,6 +99,44 @@ document.addEventListener('pause', stopNoiseBed, true);
 document.addEventListener('ended', stopNoiseBed, true);
 document.addEventListener('error', stopNoiseBed, true);
 """
+
+
+def bake_noise_bed(wav_bytes, dbfs=NOISE_BED_DBFS, seed=None):
+    """给 16-bit PCM WAV 全程混入同口径（默认 -84 dBFS）均匀噪声底，消除段间/句尾精确数字零。
+
+    只用于盲听页拷贝出来的试听副本，绝不修改生产或 norm 原文件。非 16-bit PCM WAV 原样返回。
+    """
+    if not wav_bytes or wav_bytes[:4] != b"RIFF":
+        return wav_bytes
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+            params = w.getparams()
+            raw = w.readframes(w.getnframes())
+    except wave.Error:
+        return wav_bytes
+    if params.sampwidth != 2 or not raw:
+        return wav_bytes
+    pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+    if seed is None:
+        seed = int.from_bytes(hashlib.sha256(wav_bytes[:4096] + str(len(wav_bytes)).encode()).digest()[:8], "little")
+    rng = np.random.default_rng(seed)
+    peak_lsb = (10.0 ** (float(dbfs) / 20.0)) * np.sqrt(3.0) * 32768.0
+    noise = rng.uniform(-peak_lsb, peak_lsb, size=pcm.shape).astype(np.float32)
+    mixed = np.clip(np.rint(pcm + noise), -32768.0, 32767.0).astype("<i2")
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams(params)
+        w.writeframes(mixed.tobytes())
+    return out.getvalue()
+
+
+def copy_wav_with_noise_bed(src, dst, dbfs=NOISE_BED_DBFS, seed=None):
+    """拷贝 WAV 到盲听页目录并烘入 -84 dBFS 噪声底（源文件只读不改）。"""
+    src_p, dst_p = pathlib.Path(src), pathlib.Path(dst)
+    raw = src_p.read_bytes()
+    baked = bake_noise_bed(raw, dbfs=dbfs, seed=seed)
+    dst_p.write_bytes(baked)
+    return dst_p
 
 
 def esc(s):
@@ -201,11 +261,10 @@ def main():
             src = OUT / "norm" / eng / (item["id"] + ".wav")
             dst = PAGE / ("%s_%s.wav" % (qname, pos))
             if src.is_file() and src.stat().st_size > 44:
-                shutil.copyfile(src, dst)
+                copy_wav_with_noise_bed(src, dst)
             else:
                 missing.append({"q": qi, "id": item["id"], "pos": pos, "engine": eng})
                 # placeholder 0.5s silence so page still has a playable clip; logged in key
-                import wave
                 with wave.open(str(dst), "wb") as w:
                     w.setnchannels(1)
                     w.setsampwidth(2)
