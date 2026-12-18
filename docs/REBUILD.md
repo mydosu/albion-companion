@@ -91,14 +91,16 @@ STT 当前默认 CPU paraformer，由 `ear/` 独立的 uv 项目管理（Python 
 - 上游仓库：`https://github.com/Aratako/Irodori-TTS`
 - 本机当前提交：`7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1`（`7b511d3`）
 - 本机 `tts/irodori-v5/.venv/` 实测版本：Python `3.12.13`（上游 `.python-version` 为 `3.12`、`pyproject.toml` 要求 `>=3.12`），`torch 2.10.0+cu128`（`torchaudio 2.10.0+cu128`、CUDA `12.8`）
-- 9889 服务实际 import 的第三方包（`.venv` 实测版本）：`torch==2.10.0+cu128`、`fastapi==0.129.2`、`uvicorn==0.41.0`、`soundfile==0.13.1`、`numpy==2.3.5`。其中 `fastapi` 与 `uvicorn` 已由 `tts/irodori-v5/uv.lock`（经 `gradio==6.6.0`）锁定，`soundfile` 与 `numpy` 为 `pyproject.toml` 直接依赖，`uv sync --frozen --extra cu128` 会一并装齐；该 `.venv` 未预装 `pip`，如需单独补装则用 `uv pip install --python .\.venv\Scripts\python.exe fastapi==0.129.2 uvicorn==0.41.0`。
+- 9889 服务实际 import 的第三方包（`.venv` 实测版本）：`torch==2.10.0+cu128`、`fastapi==0.129.2`、`uvicorn==0.41.0`、`soundfile==0.13.1`、`numpy==2.3.5`。其中 `fastapi` 与 `uvicorn` 已由 `tts/irodori-v5/uv.lock`（经 `gradio==6.6.0`）锁定，`soundfile` 与 `numpy` 为 `pyproject.toml` 直接依赖，`uv sync --frozen --extra cu128 --no-install-package silentcipher` 会一并装齐；该 `.venv` 未预装 `pip`，如需单独补装则用 `uv pip install --python .\.venv\Scripts\python.exe fastapi==0.129.2 uvicorn==0.41.0`。
 
 ```powershell
 git clone https://github.com/Aratako/Irodori-TTS.git D:\AI\Wife\tts\irodori-v5
 Set-Location D:\AI\Wife\tts\irodori-v5
 git checkout 7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1
-uv sync --frozen --extra cu128
+uv sync --frozen --extra cu128 --no-install-package silentcipher
 ```
+
+**不加水印**：本项目合成音频只在本机与私有仓库使用，不公开，所以 **v5 不装 SilentCipher**（上游 `irodori_tts/watermark.py` 把该包当可选依赖，缺包时自动跳过水印，日志打一句 "generated audio will not be watermarked"）。上游 `uv.lock` 仍列着 `silentcipher`，因此 `uv sync` 必须带 `--no-install-package silentcipher`（`tools/setup/setup_tts_env.ps1` 已固定带这个参数）；已建好的环境里卸掉它用 `uv pip uninstall --python tts\irodori-v5\.venv\Scripts\python.exe silentcipher`，别整个重 sync。显式回退的 v4.1（`ALBION_TTS_ENGINE=v4`，`tts/irodori/.venv` 里仍装着 silentcipher）由 `IRODORI_WATERMARK=0` 关掉水印（`tts/irodori/irodori_tts/inference_runtime.py:1513`；写进 `config/local.env`，见 `config/local.env.example`）。
 
 基础 checkpoint 与 Hugging Face 运行时资产（`tts/irodori-v5/checkpoints/v5-Small/` 按上游 README 来自 Hugging Face [`Aratako/Irodori-TTS-v5-Small`](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)，本机 `.cache` 元信息记录其 HF 提交为 `041d283300abd513046421c706165700e0b2c1dd`）：
 
@@ -109,7 +111,7 @@ uv sync --frozen --extra cu128
 | `tts/irodori-v5/checkpoints/v5-Small/tokenizer/tokenizer.json` | 底模分词器词表 | 6,721,090 | `49db3a9c8fd42d33e573900414a3533867ba50119853cea8efeca9c451b2d785` |
 | `tts/irodori-v5/checkpoints/v5-Small/README.md` | 模型卡片 | 24,314 | `f1eda1c73812d5116e28f0fc3d8ef7a52a64c9d6d931cb8a3919e8b74dbd69d4` |
 | Hugging Face 缓存（`Aratako/Semantic-DACVAE-Japanese-32dim`） | `weights.pth`（DACVAE 编解码器，必需；`irodori_tts/codec.py` 首次运行自动缓存） | 429,620,065 | — |
-| Hugging Face 缓存（`sony/silentcipher`） | 隐形水印模型（可选，`44.1k`；`irodori_tts/watermark.py` 首次运行自动缓存） | — | — |
+| Hugging Face 缓存（`sony/silentcipher`） | 隐形水印模型（**本项目不用**：v5 不装 silentcipher，见上「不加水印」；只有旧 v4.1 装了该包且未设 `IRODORI_WATERMARK=0` 时才会下载缓存） | — | — |
 
 可用 `hf download Aratako/Irodori-TTS-v5-Small --local-dir D:\AI\Wife\tts\irodori-v5\checkpoints\v5-Small` 拉取底模与分词器并核对上表 SHA256。
 

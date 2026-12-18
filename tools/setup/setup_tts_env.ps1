@@ -9,7 +9,11 @@
     Steps:
       - uv sync --directory tts/stream --frozen
       - Clone Aratako/Irodori-TTS @ 7b511d3... into tts/irodori-v5 if missing, then:
-        uv sync --frozen --extra cu128 --python 3.12 (inside tts/irodori-v5)
+        uv sync --frozen --extra cu128 --python 3.12 --no-install-package silentcipher (inside tts/irodori-v5)
+      The lockfile lists silentcipher for silent audio watermarking; this project does not
+      watermark (local/private use only), so the v5 sync always skips that package
+      (irodori_tts/watermark.py treats it as optional). The v4.1 fallback branch is muted with
+      IRODORI_WATERMARK=0 in config/local.env.
 
     Preflight:
       - uv must be on PATH;
@@ -145,7 +149,7 @@ if (-not $SkipV5) {
 }
 
 $streamSyncArgs = @('sync', '--directory', $StreamDir, '--frozen')
-$v5SyncArgs = @('sync', '--frozen', '--extra', $Extra, '--python', $V5Python)
+$v5SyncArgs = @('sync', '--frozen', '--extra', $Extra, '--python', $V5Python, '--no-install-package', 'silentcipher')
 $streamPython = Join-Path $StreamDir '.venv\Scripts\python.exe'
 $v5PythonExe = Join-Path $V5Dir '.venv\Scripts\python.exe'
 
