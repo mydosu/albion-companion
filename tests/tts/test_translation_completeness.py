@@ -90,5 +90,45 @@ class EmptySegmentTest(unittest.TestCase):
             self.assertEqual(bridge.to_japanese("第一句。第二句。第三句。"), "")
 
 
+class PureSymbolTailTest(unittest.TestCase):
+    """12-17 D09：裸「……」不是一句、绝不单独送翻译，中文拒答模板当失败（不送 TTS）。"""
+
+    def _run_legacy(self, ask):
+        with patch.object(bridge, "TRANSLATE_BACKEND", "codex"), \
+                patch.object(bridge, "CODEX_API_FALLBACK", False), \
+                patch.object(bridge, "_cc_keys", return_value=["offline-placeholder"]), \
+                patch.object(bridge, "ask_brain", return_value=""), \
+                patch.object(bridge, "_ask", side_effect=ask):
+            return bridge.to_japanese("是困，还是在想事？……")
+
+    def test_sent_count_only_counts_speakable_sentences(self):
+        self.assertEqual(bridge._sent_count("是困，还是在想事？……"), 1)
+        self.assertEqual(bridge._sent_count("……"), 0)
+        self.assertEqual(bridge._sent_count("好的。我知道了。"), 2)
+        self.assertEqual(bridge._sent_count("好的……。我知道了。"), 2)
+
+    def test_pure_symbol_tail_is_merged_not_sent_alone(self):
+        """「……」要并回前一句一起译；单送模型会拿回一句中文拒答被念出来。"""
+        self.assertEqual(bridge._sentences_for_translation("是困，还是在想事？……"),
+                         ["是困，还是在想事？……"])
+        sent = []
+
+        def ask(key, seg, *a, **kw):
+            sent.append(seg)
+            return "眠いんですか、それとも何か考え事を？……"
+
+        ja = self._run_legacy(ask)
+        self.assertIn("眠い", ja)
+        self.assertEqual(sent, ["是困，还是在想事？……"], "裸「……」不能单独送模型")
+
+    def test_chinese_rejection_template_fails_instead_of_spoken(self):
+        cn = "（没有需要翻译的台词内容，请把中文台词发过来。）"
+        self.assertEqual(self._run_legacy(lambda k, seg, *a, **kw: cn), "",
+                         "中文提示模板绝不能当日语念出来")
+        # 正常译文里夹带中文括号提示也判失败
+        mixed = "眠いですか、それとも何か考え事をしていますか？\n" + cn
+        self.assertEqual(self._run_legacy(lambda k, seg, *a, **kw: mixed), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

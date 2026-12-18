@@ -314,6 +314,17 @@ _JA_SCENE = (
 _ZH_CRY_CUE = re.compile(r"委屈|想哭|快哭|要哭|哽咽|哭腔|眼眶红|眼圈红|含泪|呜呜|泪汪汪|气哭|气到哭")
 _ZH_NOT_CRY = re.compile(r"哭笑不得|笑出眼泪|笑到流泪|笑出泪|破涕为笑")
 
+# 「忍泪」句式（2026-12-17，12-17 D11/D12 哭戏被 breathy 抢成撒娇）：说好不哭 / 忍住不哭 /
+# 不会…哭，以及单字「呜……」开头，都算快哭（`cry`，不是真哭）。「不哭」里的「不」是「忍着没哭」
+# 的意思，不是否定；这些模式也不以「不」结尾，所以 `_zh_hit` 的前置否定过滤不会把它们滤掉。
+_ZH_CRY_HOLD = re.compile(
+    r"说好(?:了)?不哭|约好(?:了)?不哭|忍住不哭|忍着不哭|憋着不哭|强忍(?:着)?不哭|"
+    r"忍住(?:眼泪|泪水|泪)|强忍(?:着)?(?:眼泪|泪水)|眼泪(?:在眼里)?打转|"
+    r"不会[^。！？\n]{0,20}哭")
+_ZH_CRY_WU = re.compile(r"^\s*呜(?![呜哇])")            # 单字「呜……」= 快哭（双字「呜呜」另算）
+_ZH_CRY_UNWILLING = re.compile(r"不甘心|好不甘")        # 「不甘心 + 哭/泪/呜」= 快哭
+_ZH_CRY_WORD = re.compile(r"哭|泪|呜")
+
 # 「气哭」一类是**快哭**（被气到眼眶热），不是真哭：「（要被你气哭了）」
 # 原来会被括号里的裸「哭」判成 sob（2026-10-27 修）。括号里先按这条落 cry。
 _ZH_ANGRY_CRY = re.compile(r"气哭|气到哭")
@@ -405,9 +416,17 @@ def sob_of(zh_text="", ja_text=""):
 
 
 def cry_cue(zh_text=""):
-    """**快哭/委屈**的中文判据（委屈、想哭、快哭、哽咽、眼眶红、「呜呜」…）；否定/成语不算。"""
+    """**快哭/委屈**的中文判据（委屈、想哭、快哭、哽咽、眼眶红、「呜呜」…）；否定/成语不算。
+
+    2026-12-17 补「忍泪」句式（说好不哭 / 忍住不哭 / 不会…哭、单字「呜……」开头、
+    「不甘心 + 哭/泪」）：D11「明明说好不哭的……果然还是觉得好不甘心……」原来判不出快哭，
+    被 `phonation=breathy` 抢成撒娇（coq）。
+    """
     t = _ZH_NOT_CRY.sub("", zh_text or "")         # 「哭笑不得」这类不是哭
-    return bool(_zh_hit(t, _ZH_CRY_CUE))
+    if _zh_hit(t, _ZH_CRY_CUE) or _zh_hit(t, _ZH_CRY_HOLD) or _zh_hit(t, _ZH_CRY_WU):
+        return True
+    # 「不甘心」本身不一定是哭，要和哭/泪/呜在同一段里同时出现才算
+    return bool(_ZH_CRY_UNWILLING.search(t) and _ZH_CRY_WORD.search(t))
 
 
 def _num(v):
@@ -419,6 +438,14 @@ def _num(v):
 
 def _scene_basis_of(cues, ja_text="", zh_text="", fallback="neutral"):
     """情绪提示 → `(场景, 依据)`。依据：`cry`/`cue`/`phonation`/`scalar`/`ja`/`fallback`。
+
+    优先级：真哭 > 快哭 > 明示线索 > whispered > **高置信负向标量** > breathy/soft（弱发声方式）
+    > 其余标量 > 日语表面线索 > 默认。
+
+    为什么负向标量排在 breathy/soft 前（2026-12-17，12-17 D11 哭戏被抢）：`breathy→coq`
+    （撒娇）与 `soft→shy`（害羞）只是弱发声方式，`valence<=-0.5` 且不高唤醒是哭腔的强证据；
+    生产实测 D11 `seg02` 被标成 `phonation=breathy, valence=-0.65`，旧顺序拿到「鼻にかけて、
+    柔らかく、甘える。」把 v5 的哭戏硬压成撒娇。`whispered→whi` 仍在最前（说话方式明确）。
 
     `scene_of` 只是它的薄壳（对外 API 不变）。**依据是给 ACT 先验用的**：只有
     phonation（soft→shy、breathy→coq）和标量（va≥0.2→gen）判出来的场景算「弱判断」，
@@ -437,8 +464,8 @@ def _scene_basis_of(cues, ja_text="", zh_text="", fallback="neutral"):
         if kind in kinds:
             return _CUE_SCENE[kind], "cue"
     ph = c.get("phonation")
-    if isinstance(ph, str) and ph in _PHONATION_SCENE:
-        return _PHONATION_SCENE[ph], "phonation"
+    if ph == "whispered":
+        return "whi", "phonation"             # 耳语是明确的说话方式，压过标量
     ar, va, it = _num(c.get("arousal")), _num(c.get("valence")), _num(c.get("intensity"))
     if va is not None:
         if va <= -0.5 and (ar is None or ar <= 0.45):
@@ -447,6 +474,9 @@ def _scene_basis_of(cues, ja_text="", zh_text="", fallback="neutral"):
             return "ang", "scalar"            # 负面 + 高唤醒：生气（码本没有这个锚，描述里有）
         if va <= -0.3:
             return "sad", "scalar"
+    if isinstance(ph, str) and ph in _PHONATION_SCENE:
+        return _PHONATION_SCENE[ph], "phonation"
+    if va is not None:
         if va >= 0.35 and (ar is None or ar >= 0.55):
             return "exc", "scalar"
         if va >= 0.2:
@@ -461,11 +491,13 @@ def _scene_basis_of(cues, ja_text="", zh_text="", fallback="neutral"):
 
 
 def scene_of(cues, ja_text="", zh_text="", fallback="neutral"):
-    """情绪提示 → 场景。优先级：真哭 > 快哭 > 明示线索 > 发声方式 > 标量 > 日语表面线索 > 默认。
+    """情绪提示 → 场景。优先级：真哭 > 快哭 > 明示线索 > whispered > 高置信负向标量 >
+    弱发声方式（breathy/soft）> 其余标量 > 日语表面线索 > 默认。
 
-    哭泣的明示证据（`sob_of` / `cry_cue`）**先于 phonation**：生产实测「呜呜……我、我好像
-    要哭了。对不起，指挥官……」被情感抽取标成 `phonation=breathy`，旧顺序拿到了 coq 的
-    「鼻にかけて、柔らかく、甘える。」；哭泣是比发声方式更强的证据（2026-10-26 修）。
+    哭泣的明示证据（`sob_of` / `cry_cue`）与高置信负向标量都**先于 breathy/soft**：
+    生产实测「呜呜……我、我好像要哭了。对不起，指挥官……」被情感抽取标成
+    `phonation=breathy`，旧顺序拿到了 coq 的「鼻にかけて、柔らかく、甘える。」；
+    12-17 D11 哭戏 `valence=-0.65 + breathy` 同样被抢成撒娇（2026-12-17 修）。
 
     只做「读得出什么就用什么」，猜不出就是 `fallback`（默认 neutral：和现在 83% neutral
     的生产分布一致，不会凭空给一句台词加戏）。
@@ -718,7 +750,10 @@ EMOJI_WHITELIST = ("🤭", "😮‍💨", "🥱", "😭")
 _EMOJI_RULES = (
     ("🤭", re.compile(r"笑|哈哈|嘿|嘻|呵呵|くす|ふふ|ふふっ")),
     ("😮‍💨", re.compile(r"唉|叹|叹气|呼|ため息|ふう|はあ|ほっと")),
-    ("🥱", re.compile(r"哈欠|困|睡|疲|あくび|眠|ふわ")),
+    # 🥱 只认说话人**自己**犯困/打哈欠（2026-12-17 收窄）：去掉「睡 / 疲」和光秃秃的「困」——
+    # 「别趴在桌上睡」「您要是看累了」「是困，还是在想事？」都不是她在打哈欠（12-17 D09/I03 误配）。
+    # 「眠い」排除问对方（「眠いんですか / 眠いですか」）和「眠そう」（指向对方）。
+    ("🥱", re.compile(r"哈欠|好困|真困|困了|困得|犯困|打盹|あくび|眠い(?!ん?です|そう)|眠くて|ふわぁ|ふわあ")),
 )
 
 SOB_EMOJI = "😭"

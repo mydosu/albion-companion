@@ -142,6 +142,23 @@ class TestSceneOf(unittest.TestCase):
         self.assertEqual(VC.scene_of({"valence": 0.6, "arousal": 0.8}), "exc")
         self.assertEqual(VC.scene_of({}), "neutral")
 
+    def test_negative_scalars_beat_weak_phonation(self):
+        """12-17 D11：强负向标量压过 breathy/soft（撒娇/害羞），whispered 仍在最前。"""
+        self.assertEqual(VC.scene_of({"phonation": "breathy", "valence": -0.65,
+                                      "arousal": 0.4}), "cry")
+        self.assertEqual(VC.scene_of({"phonation": "soft", "valence": -0.65,
+                                      "arousal": 0.4}), "cry")
+        self.assertEqual(VC.scene_of({"phonation": "breathy", "valence": -0.5,
+                                      "arousal": 0.8}), "ang")
+        self.assertEqual(VC.scene_of({"phonation": "soft", "valence": -0.4,
+                                      "arousal": 0.3}), "sad")
+        # 浅负向（不触发 sad）仍让 breathy/soft 落在弱发声方式上
+        self.assertEqual(VC.scene_of({"phonation": "breathy", "valence": -0.2}), "coq")
+        self.assertEqual(VC.scene_of({"phonation": "soft", "valence": -0.2}), "shy")
+        # whispered 在负向标量之前
+        self.assertEqual(VC.scene_of({"phonation": "whispered", "valence": -0.8,
+                                      "arousal": 0.2}), "whi")
+
     def test_level_buckets(self):
         self.assertEqual(VC.level_of({"intensity": 0.1}), "weak")
         self.assertEqual(VC.level_of({"intensity": 0.5}), "normal")
@@ -194,7 +211,7 @@ class TestSobIsRealCry(unittest.TestCase):
             self.assertEqual(VC.scene_of({}, "", zh), "cry", zh)
 
     def test_cry_beats_phonation(self):
-        """生产实测：breathy + valence 负 的那句必须落 cry，不许落 coq。"""
+        """生产实测：breathy + 强负向 valence 的那句必须落 cry，不许落 coq（12-17 D11 同）。"""
         zh = "呜呜……我、我好像要哭了。对不起，指挥官……"
         ja = "ごめんなさい……っ、わたし、もう……"
         cues = {"phonation": "breathy", "arousal": 0.3, "valence": -0.6, "intensity": 0.5}
@@ -202,8 +219,9 @@ class TestSobIsRealCry(unittest.TestCase):
         self.assertEqual(VC.caption_for(cues, ja, zh), VC.compose_caption("cry", "normal"))
         # 真哭同样压过 breathy
         self.assertEqual(VC.scene_of(cues, "うわーん、もう。", "（大哭）"), "sob")
-        # 没哭的字面还是照旧：breathy 依然落 coq
-        self.assertEqual(VC.scene_of(cues, "そうなんだ。", "这样啊。"), "coq")
+        # 没哭的字面 + 中性标量：breathy 依然落 coq
+        neutral = {"phonation": "breathy", "arousal": 0.3, "valence": 0.0, "intensity": 0.5}
+        self.assertEqual(VC.scene_of(neutral, "そうなんだ。", "这样啊。"), "coq")
 
     def test_scalars_never_produce_sob(self):
         for cues in ({"valence": -0.9, "arousal": 0.1}, {"valence": -0.5, "arousal": 0.9},
@@ -224,7 +242,7 @@ class TestSobIsRealCry(unittest.TestCase):
 
     def test_caption_for_takes_chinese_text(self):
         """caption_for 的新参数（中文原文）决定真哭/快哭。"""
-        cues = {"phonation": "breathy", "valence": -0.4}
+        cues = {"phonation": "breathy", "valence": 0.0}
         self.assertEqual(VC.caption_for(cues, "そうなんだ。", "（大哭）"),
                          VC.compose_caption("sob", "normal"))
         self.assertEqual(VC.caption_for(cues, "そうなんだ。", "呜呜……"),
@@ -332,6 +350,29 @@ class TestCueBoundaries(unittest.TestCase):
             self.assertEqual(VC.scene_of({}, "", zh), "cry", zh)
         # 成语被剥掉后，句子里真的委屈仍然算 cry
         self.assertTrue(VC.cry_cue("哭笑不得，但好委屈"))
+
+    def test_hold_back_tears_wording_is_cry_cue(self):
+        """12-17 D11/D12：说好不哭 / 忍住不哭 / 不会…哭 / 单字「呜……」/ 不甘心+哭 都是快哭。"""
+        for zh in ["明明说好了不哭的……对不起……", "说好不哭的", "忍住不哭",
+                   "我不会因为这点小事就哭的……", "呜……对不起，指挥官……",
+                   "呜……", "果然还是好不甘心……眼泪都出来了",
+                   "强忍着眼泪说没事"]:
+            self.assertTrue(VC.cry_cue(zh), zh)
+            self.assertEqual(VC.scene_of({}, "", zh), "cry", zh)
+            self.assertFalse(VC.sob_of(zh, ""), zh)          # 忍泪是快哭，不是真哭
+        # 否定/成语/没有哭的不算
+        for zh in ["我才没哭", "别哭", "哭笑不得", "好不甘心啊", "笑出眼泪"]:
+            self.assertFalse(VC.cry_cue(zh), zh)
+
+    def test_cry_wording_for_breathy_hold_back_tears(self):
+        """12-17 D11 验收：breathy + va=-0.65 + 忍泪原文 → cry 那条描述，不是撒娇（coq）。"""
+        cues = {"phonation": "breathy", "valence": -0.65, "arousal": 0.4, "intensity": 0.7}
+        zh = "明明说好了不哭的……对不起……果然还是觉得好不甘心……"
+        ja = "泣かないって約束したのに……ごめんなさい……やっぱりすごく悔しい……"
+        cap = VC.caption_for(cues, ja, zh)
+        self.assertEqual(cap, "今にも泣き出しそうに、声を震わせて話す。")
+        self.assertEqual(cap, VC.compose_caption("cry", "normal"))
+        self.assertNotEqual(cap, VC.compose_caption("coq", "normal"))
 
     def test_angry_cry_is_cry_not_sob(self):
         """「气哭」一类（气哭 / 气得想哭 / 被气哭 / 要被你气哭了）是快哭，不是真哭。"""
@@ -653,6 +694,21 @@ class TestBridgeOutput(unittest.TestCase):
         self.assertEqual(VC.pick_emoji("眠い……"), "🥱")
         self.assertEqual(VC.pick_emoji("うう、泣きそう"), "")     # 😭 下线：只要快哭，不要句末抽泣
         self.assertEqual(VC.pick_emoji("はい、わかりました。"), "")
+
+    def test_yawn_emoji_only_for_own_sleepiness(self):
+        """12-17 D09 收窄：🥱 只配说话人**自己**犯困/打哈欠，劝对方别睡 / 指向对方的累不配。"""
+        quiet = [
+            ("别趴在桌上睡，肩上要着凉的。", "机に突っ伏して寝ないでください、肩が冷えちゃいますよ。"),
+            ("您要是看累了，就歇一歇。", "見疲れたら、少し休んでください。"),
+            ("是困，还是在想事？……", "眠いんですか、それとも何か考え事を？……"),
+            ("别睡呀。", "寝ないでください。"),
+        ]
+        for zh, ja in quiet:
+            self.assertEqual(VC.pick_emoji(zh, ja), "", "%s / %s" % (zh, ja))
+        yawn = [("好困啊……", ""), ("哈欠……", ""), ("", "眠い……"),
+                ("", "あくびが出る。"), ("", "眠くてたまらない。"), ("", "ふわぁ……")]
+        for zh, ja in yawn:
+            self.assertEqual(VC.pick_emoji(zh, ja), "🥱", "%s / %s" % (zh, ja))
 
 
 class TestPlannerAdoption(unittest.TestCase):
