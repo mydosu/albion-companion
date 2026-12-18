@@ -94,7 +94,7 @@ class EngineV5ConfigTest(unittest.TestCase):
         self.assertTrue(cfg["embed"].replace("\\", "/").endswith(
             "outputs/albion_si/checkpoint_0001250.speaker.safetensors"))
         self.assertEqual((cfg["cfg_text"], cfg["cfg_tag"], cfg["cfg_speaker"], cfg["cfg_style"]),
-                         (3.0, 5.0, 5.0, 5.0))
+                         (5.0, 5.0, 5.0, 5.0))
         self.assertEqual(cfg["num_steps"], 40)
         self.assertEqual(cfg["duration_scale"], 1.0)
         self.assertEqual((cfg["codec_device"], cfg["codec_precision"]), ("cuda", "bf16"))
@@ -171,7 +171,7 @@ class EngineV5RequestTest(unittest.TestCase):
         self.assertEqual(kw["ref_embed"], "/emb.safetensors")
         self.assertEqual(kw["lora_adapter"], "/lora")
         self.assertEqual((kw["cfg_scale_text"], kw["cfg_scale_tag"],
-                          kw["cfg_scale_speaker"], kw["cfg_scale_style"]), (3.0, 5.0, 5.0, 5.0))
+                          kw["cfg_scale_speaker"], kw["cfg_scale_style"]), (5.0, 5.0, 5.0, 5.0))
         self.assertEqual(kw["num_steps"], 40)
         self.assertAlmostEqual(kw["duration_scale"], 1.15)
 
@@ -268,14 +268,20 @@ class TextTaggedChainTest(unittest.TestCase):
         self.assertEqual(seg["text_tagged"], "[calm, composed]はい、指揮官。")
         self.assertEqual(seg["text"], "はい、指揮官。", "text 本身不许带标签（日志/字幕用）")
 
-    def test_ja_direct_and_intimate_keep_no_text_tagged(self):
-        # 日语直通（translated=False / 没带情绪）
-        with mock.patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
+    def test_ja_direct_sound_fallback_and_translated_intimate_keep_no_tags(self):
+        # 日语直通（translated=False / 没带情绪）：非亲密句只补声音兜底（はぁ→叹气），不加语气标签
+        with mock.patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1", "ALBION_VOICE_CAPTION": "0"}):
             svc = B2.PrepareService(None)
-            req = B2.PrepareRequest("s", 1, "u1", "albion", (0, 5), "はぁ……")
+            req = B2.PrepareRequest("s", 1, "u1", "albion", (0, 5), "哈啊……")
             seg = dict(svc._ready(req, ["はぁ……"], 0.0, False, None).ja_segments[0])
+        self.assertEqual(seg["text_tagged"], "[soft sigh]はぁ……")
+        # 直通但没有笑声/叹气拟声 ⇒ 不挂 text_tagged
+        with mock.patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1", "ALBION_VOICE_CAPTION": "0"}):
+            svc = B2.PrepareService(None)
+            req = B2.PrepareRequest("s", 1, "u1", "albion", (0, 5), "はい、そうです。")
+            seg = dict(svc._ready(req, ["はい、そうです。"], 0.0, False, None).ja_segments[0])
         self.assertNotIn("text_tagged", seg)
-        # 亲密段：桥把 voice_tags 丢掉（vtags=None），不写 text_tagged
+        # 真翻译过的亲密段：桥把 voice_tags 丢掉（vtags=None），不写 text_tagged
         with mock.patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
             svc = B2.PrepareService(None)
             req = B2.PrepareRequest("s", 1, "u1", "albion", (0, 5), "啊……")

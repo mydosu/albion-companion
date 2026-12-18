@@ -12,7 +12,7 @@
   * `ALBION_V5_CHECKPOINT` 底模（默认 `checkpoints/v5-Small/model.safetensors`）
   * `ALBION_V5_LORA`      阿尔比恩 LoRA 目录（默认 `outputs/albion_lora/checkpoint_0000100`）
   * `ALBION_V5_EMBED`     阿尔比恩说话人嵌入（默认 `outputs/albion_si/checkpoint_0001250.speaker.safetensors`）
-  * `ALBION_V5_CFG_TEXT / CFG_TAG / CFG_SPEAKER / CFG_STYLE`（默认 3 / 5 / 5 / 5）
+  * `ALBION_V5_CFG_TEXT / CFG_TAG / CFG_SPEAKER / CFG_STYLE`（默认 5 / 5 / 5 / 5）
   * `ALBION_V5_STEPS`（默认 40）、`ALBION_V5_DURATION_SCALE`（默认 1.0）
   * `ALBION_V5_CODEC_DEVICE`（默认 cuda）、`ALBION_V5_CODEC_PRECISION`（默认 bf16）
 路径类配置写相对路径时相对 v5 目录解析；写绝对路径就用它。
@@ -32,7 +32,7 @@ DEFAULTS = {
     "checkpoint": "checkpoints/v5-Small/model.safetensors",
     "lora": "outputs/albion_lora/checkpoint_0000100",
     "embed": "outputs/albion_si/checkpoint_0001250.speaker.safetensors",
-    "cfg_text": 3.0,
+    "cfg_text": 5.0,
     "cfg_tag": 5.0,
     "cfg_speaker": 5.0,
     "cfg_style": 5.0,
