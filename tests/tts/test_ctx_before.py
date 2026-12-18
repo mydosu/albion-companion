@@ -126,11 +126,12 @@ class BridgeV2ContextForwardingTest(unittest.TestCase):
         self.assertEqual(res.status, "ready")
         self.assertEqual(seen, ["好的呀。"])
 
-        # Mock(side_effect=lambda s: ...) 签名带 **kwargs 但 side_effect 只收 1 参也兼容
-        m = mock.Mock(side_effect=lambda s: ("はい。", {"arousal": 0.3}))
+        # Mock 签名带 **kwargs，测试桩自己接收 context 参数即可
+        m = mock.Mock(side_effect=lambda s, context="": ("はい。", {"arousal": 0.3}))
         svc2 = B2.PrepareService(None, translate_ex=m)
         res2 = asyncio.run(svc2.prepare(req))
         self.assertEqual(res2.status, "ready")
+        m.assert_called_once_with("好的呀。", context="前文。")
 
 
 if __name__ == "__main__":

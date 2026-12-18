@@ -281,16 +281,42 @@ class SameTurnIntimateContinuationTest(unittest.TestCase):
     def test_ctx_family_recognizes_chinese_intimate_moans_only(self):
         self.assertEqual(B._ctx_family("哈啊……！"), B.INTIMATE_FAMILY)
         self.assertEqual(B._ctx_family("啊嗯……轻一点……"), B.INTIMATE_FAMILY)
-        # 日常中文前文（含普通「嗯，」「哈哈」「呜……哭戏」）绝不判成亲密
+        self.assertEqual(B._ctx_family("嗯啊……"), B.INTIMATE_FAMILY)
+        # 日常中文前文（含普通「嗯，」「嗯嗯」「啊啊」「——唔」「哈哈」「呜……哭戏」「犯困哈啊」）绝不判成亲密
         for daily_ctx in (
             "嗯，我明白了。",
+            "嗯嗯，指挥官说得对……",
             "啊，那太好了！",
+            "啊啊，糟了！",
+            "——唔，我想想。",
             "哈哈，真有意思。",
             "呜……对不起，茶杯摔碎了……",
+            "已经很晚了……哈啊……对不起，突然好困……",
             "指挥官，头靠在胳膊上了呢。",
         ):
             with self.subTest(daily_ctx=daily_ctx):
                 self.assertNotEqual(B._ctx_family(daily_ctx), B.INTIMATE_FAMILY)
+
+    def test_daily_reply_starting_with_enen_does_not_enter_intimate(self):
+        env = {"ALBION_TTS_ENGINE": "v5", "ALBION_VOICE_TAGS": "1",
+               "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "0"}
+        with mock.patch.dict(os.environ, env):
+            svc = B.PrepareService(None)
+            u0_zh = "嗯嗯，指挥官说得对……"
+            r0 = B.PrepareRequest("s_enen", 1, "u0", "albion", (0, len(u0_zh)), u0_zh, raw_text=u0_zh)
+            seg0 = dict(svc._ready(r0, ["はい、指揮官のおっしゃる通りです……"], 0.0, True,
+                                   [{"arousal": 0.3, "intensity": 0.35, "valence": 0.2,
+                                     "phonation": "soft"}]).ja_segments[0])
+            self.assertFalse(seg0.get("intimate"))
+
+            u1_zh = "那我们按这个计划继续吧。"
+            r1 = B.PrepareRequest("s_enen", 1, "u1", "albion", (len(u0_zh), len(u0_zh) + len(u1_zh)),
+                                  u1_zh, context_before=u0_zh, raw_text=u1_zh, source_prefix=u0_zh)
+            seg1 = dict(svc._ready(r1, ["では、その予定で進めましょう。"], 0.0, True,
+                                   [{"arousal": 0.3, "intensity": 0.35, "valence": 0.1,
+                                     "phonation": "soft"}]).ja_segments[0])
+            self.assertFalse(seg1.get("intimate"), "日常「嗯嗯，指挥官说得对……」后续子段不得进亲密")
+            self.assertIn("voice_caption", seg1)
 
     def test_four_segment_intimate_reply_stays_intimate_and_tagged_throughout(self):
         # 抽象改写的四段亲密回复（类似 I06 结构：首段短喘 + 两段无拟声台词 + 末段拟声）

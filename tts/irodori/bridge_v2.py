@@ -414,9 +414,12 @@ def _prior_text(req):
     return ctx + sp
 
 
-# 中文前文亲密叹词（给 `_ctx_family` 认中文前文用）：刻意只收日常回复极少出现的组合，
-# 排除日常「嗯，」「啊，」「哈哈」「呼……」「呜……（哭戏）」，避免日常句被拉进亲密。
-_ZH_CTX_MOAN = re.compile(r"(?:哈啊|啊嗯|嗯啊|啊啊|嗯嗯|唔嗯|——唔)")
+# 中文前文亲密叹词（给 `_ctx_family` 认中文前文用，经 60 天真实回复统计定表）：
+# 只保留亲密堆有命中且日常堆接近 0 的写法（去掉日常常见的「嗯嗯」「啊啊」「——唔」及 0 命中的「唔嗯」）；
+# 伴随打哈欠/犯困线索时排除裸「哈啊」，避免深夜犯困台词被拉进亲密。
+_ZH_CTX_MOAN = re.compile(r"(?:哈啊(?:啊|…|\.{3}|[！!])|啊嗯|嗯啊)")
+_ZH_CTX_MOAN_STRONG = re.compile(r"(?:啊嗯|嗯啊)")
+_ZH_CTX_YAWN = re.compile(r"哈欠|好困|真困|犯困|打瞌睡|困死了")
 
 
 def _ctx_family(context_before):
@@ -424,7 +427,8 @@ def _ctx_family(context_before):
     ctx = context_before or ""
     fam = SP.STYLE_FAMILY.get(SP._match(ctx) or "calm", "neutral")
     if fam == "neutral" and _ZH_CTX_MOAN.search(ctx):
-        return INTIMATE_FAMILY
+        if not (_ZH_CTX_YAWN.search(ctx) and not _ZH_CTX_MOAN_STRONG.search(ctx)):
+            return INTIMATE_FAMILY
     return fam
 
 
@@ -780,11 +784,7 @@ def _call_translate_ex(fn, seg: str, context: str = ""):
     """调用 `translate_ex`，在提供 `context_before` 且目标函数支持时透传 `context`。"""
     ctx = (context or "").strip()
     if ctx and _accepts_context(fn):
-        try:
-            return fn(seg, context=ctx)
-        except TypeError:
-            if not getattr(fn, "side_effect", None):
-                raise
+        return fn(seg, context=ctx)
     return fn(seg)
 
 
