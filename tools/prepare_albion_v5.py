@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the Albion manifests and codec latents of Irodori-TTS v5.
 
-Reads ``tts/irodori/data_lora/albion_v5_labels.json`` (read-only), applies the nine text
+Reads ``tts/irodori-v5/data/albion/albion_v5_labels.json`` (read-only), applies the nine text
 corrections that were checked against the recordings with ASR, normalizes the text with the
 upstream function, encodes every clip on the CPU with the upstream codec and writes
 ``train.jsonl`` / ``valid.jsonl`` plus one latent per clip.
@@ -32,7 +32,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 V5_ROOT = REPO_ROOT / "tts" / "irodori-v5"
 
-DEFAULT_LABELS = REPO_ROOT / "tts" / "irodori" / "data_lora" / "albion_v5_labels.json"
+DEFAULT_LABELS = REPO_ROOT / "tts" / "irodori-v5" / "data" / "albion" / "albion_v5_labels.json"
 DEFAULT_AUDIO_DIR = REPO_ROOT / "tts" / "ref_audio" / "albion"
 DEFAULT_OUT_DIR = V5_ROOT / "data" / "albion"
 

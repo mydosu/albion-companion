@@ -1,10 +1,34 @@
 [
-  {"old": "brain/agy/bridge.py", "new": "(deleted) brain/bin/agy_client.py", "category": "brain-agy-kernel"},
-  {"old": "launch/start_agy_bridge.bat", "new": "(deleted) brain/start.sh", "category": "brain-agy-kernel"},
-  {"old": "tests/agy-bridge/fake_agy.py", "new": "tests/pi-brain/fake_agy.py", "category": "tests"},
-  {"old": "tests/agy-bridge/mini_mcp.py", "new": "tests/pi-brain/mini_mcp.py", "category": "tests"},
-  {"old": "tests/agy-bridge/check_bridge.py", "new": "(deleted) tests/pi-brain/check_agy_client.py", "category": "tests"},
-  {"old": "tests/agy-bridge/smoke_real_agy.py", "new": "(deleted) tests/pi-brain/smoke_agy_client.py", "category": "tests"},
+  {
+    "old": "brain/agy/bridge.py",
+    "new": "(deleted) brain/bin/agy_client.py",
+    "category": "brain-agy-kernel"
+  },
+  {
+    "old": "launch/start_agy_bridge.bat",
+    "new": "(deleted) brain/start.sh",
+    "category": "brain-agy-kernel"
+  },
+  {
+    "old": "tests/agy-bridge/fake_agy.py",
+    "new": "tests/pi-brain/fake_agy.py",
+    "category": "tests"
+  },
+  {
+    "old": "tests/agy-bridge/mini_mcp.py",
+    "new": "tests/pi-brain/mini_mcp.py",
+    "category": "tests"
+  },
+  {
+    "old": "tests/agy-bridge/check_bridge.py",
+    "new": "(deleted) tests/pi-brain/check_agy_client.py",
+    "category": "tests"
+  },
+  {
+    "old": "tests/agy-bridge/smoke_real_agy.py",
+    "new": "(deleted) tests/pi-brain/smoke_agy_client.py",
+    "category": "tests"
+  },
   {
     "old": "pet/tests/_recalib2.py",
     "new": "archive/legacy/pet/tests/_recalib2.py",
@@ -3008,90 +3032,90 @@
     "category": "local-cleanup-20261024",
     "note": "Git 忽略区（已关闭服务日志）；2026-10-24 迁入 logs/history/tts-p8/（prod_irodori、prod_stream、prod_bridge 三个日志），原目录已删除"
   },
-{
-  "old": "教程/05-口癖和人设.md",
-  "new": "教程/03-口癖和人设.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/03-训练角色声音.md",
-  "new": "教程/04-训练角色声音.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/04-流式语音.md",
-  "new": "教程/05-流式语音.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/08-语音输入.md",
-  "new": "教程/06-语音输入.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/09-长期记忆.md",
-  "new": "教程/07-长期记忆.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/06-让她自己开口.md",
-  "new": "教程/08-让她自己开口.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/10-她的眼睛.md",
-  "new": "教程/09-她的眼睛.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/11-状态挂件.md",
-  "new": "教程/10-状态挂件.md",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/assets/03-train.png",
-  "new": "教程/assets/04-train.png",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/assets/03-voice-compare.mp4",
-  "new": "教程/assets/04-voice-compare.mp4",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/assets/04-pause-compare.mp4",
-  "new": "教程/assets/05-pause-compare.mp4",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/assets/05-chat-compare.png",
-  "new": "教程/assets/03-chat-compare.png",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/assets/06-wake-log.png",
-  "new": "教程/assets/08-wake-log.png",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
-{
-  "old": "教程/assets/06-wake-week.svg",
-  "new": "教程/assets/08-wake-week.svg",
-  "category": "tutorial-renumber-20261031",
-  "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
-},
+  {
+    "old": "教程/05-口癖和人设.md",
+    "new": "教程/03-口癖和人设.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/03-训练角色声音.md",
+    "new": "教程/04-训练角色声音.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/04-流式语音.md",
+    "new": "教程/05-流式语音.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/08-语音输入.md",
+    "new": "教程/06-语音输入.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/09-长期记忆.md",
+    "new": "教程/07-长期记忆.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/06-让她自己开口.md",
+    "new": "教程/08-让她自己开口.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/10-她的眼睛.md",
+    "new": "教程/09-她的眼睛.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/11-状态挂件.md",
+    "new": "教程/10-状态挂件.md",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/assets/03-train.png",
+    "new": "教程/assets/04-train.png",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/assets/03-voice-compare.mp4",
+    "new": "教程/assets/04-voice-compare.mp4",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/assets/04-pause-compare.mp4",
+    "new": "教程/assets/05-pause-compare.mp4",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/assets/05-chat-compare.png",
+    "new": "教程/assets/03-chat-compare.png",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/assets/06-wake-log.png",
+    "new": "教程/assets/08-wake-log.png",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
+  {
+    "old": "教程/assets/06-wake-week.svg",
+    "new": "教程/assets/08-wake-week.svg",
+    "category": "tutorial-renumber-20261031",
+    "note": "2026-10-31 教程按复现顺序重新编号，旧篇号链接失效"
+  },
   {
     "old": "start_all.bat",
     "new": "launch/start_all.bat",
@@ -3180,19 +3204,76 @@
     "category": "launch-consolidation-20261101",
     "note": "同上；转发壳 start_bridge.bat 的清空+改写由本次合并替代"
   },
-  {"old":"integrations/pi-brain","new":"brain","category":"reorg-B-brain-memory-tts-20261101","note":"整目录改名（57 个跟踪文件），WSL 生产仍是 /root/albion-pi"},
-  {"old":"tools/openviking-observe.ps1","new":"memory/openviking-observe.ps1","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"tools/openviking-recover.ps1","new":"memory/openviking-recover.ps1","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"tools/openviking-memory-health.py","new":"memory/openviking-memory-health.py","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"tools/openviking-notify.py","new":"memory/openviking-notify.py","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"tools/openviking_runtime.py","new":"memory/openviking_runtime.py","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"tools/OPENVIKING_GUARD.md","new":"memory/OPENVIKING_GUARD.md","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"config/templates/ov.conf.example","new":"memory/templates/ov.conf.example","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"config/templates/ov.conf.notes.md","new":"memory/templates/ov.conf.notes.md","category":"reorg-B-brain-memory-tts-20261101"},
-  {"old":"tts/GPT-sovits/denia_launch.py","new":"tts/gsv/denia_launch.py","category":"reorg-B-brain-memory-tts-20261101","note":"改成按 ALBION_GSV_ROOT 定位上游 api_v2.py（原来假定与本文件同目录）"},
-  {"old":"tts/GPT-sovits/启动Denia后端.bat","new":"tts/gsv/start_denia.bat","category":"reorg-B-brain-memory-tts-20261101","note":"去中文名、改 ASCII+CRLF；读 config/local.env 的 ALBION_GSV_ROOT/ALBION_DENIA_PORT"},
-  {"old":"tts/GPT-sovits/audio","new":"tts/ref_audio","category":"reorg-B-brain-memory-tts-20261101","note":"未跟踪资产（318.6 MB）：仓库脚本改为按 <仓库>/tts/ref_audio 解析，实搬见 _tmp/reorg/move_untracked_B.ps1"},
-  {"old":"tts/GPT-sovits/{api.py,api_v2.py,webui.py,batch_inference.py,config.py,install.ps1,install.sh,go-webui.bat,go-webui.ps1,requirements.txt,extra-req.txt,LICENSE,README.md,.gitignore}","new":"","category":"reorg-B-brain-memory-tts-20261101","note":"上游文件原样、未被我们改过：git rm --cached 移出跟踪，本地保留；整个 install 目录忽略，由 ALBION_GSV_ROOT 指定"},
+  {
+    "old": "integrations/pi-brain",
+    "new": "brain",
+    "category": "reorg-B-brain-memory-tts-20261101",
+    "note": "整目录改名（57 个跟踪文件），WSL 生产仍是 /root/albion-pi"
+  },
+  {
+    "old": "tools/openviking-observe.ps1",
+    "new": "memory/openviking-observe.ps1",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "tools/openviking-recover.ps1",
+    "new": "memory/openviking-recover.ps1",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "tools/openviking-memory-health.py",
+    "new": "memory/openviking-memory-health.py",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "tools/openviking-notify.py",
+    "new": "memory/openviking-notify.py",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "tools/openviking_runtime.py",
+    "new": "memory/openviking_runtime.py",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "tools/OPENVIKING_GUARD.md",
+    "new": "memory/OPENVIKING_GUARD.md",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "config/templates/ov.conf.example",
+    "new": "memory/templates/ov.conf.example",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "config/templates/ov.conf.notes.md",
+    "new": "memory/templates/ov.conf.notes.md",
+    "category": "reorg-B-brain-memory-tts-20261101"
+  },
+  {
+    "old": "tts/GPT-sovits/denia_launch.py",
+    "new": "tts/gsv/denia_launch.py",
+    "category": "reorg-B-brain-memory-tts-20261101",
+    "note": "改成按 ALBION_GSV_ROOT 定位上游 api_v2.py（原来假定与本文件同目录）"
+  },
+  {
+    "old": "tts/GPT-sovits/启动Denia后端.bat",
+    "new": "tts/gsv/start_denia.bat",
+    "category": "reorg-B-brain-memory-tts-20261101",
+    "note": "去中文名、改 ASCII+CRLF；读 config/local.env 的 ALBION_GSV_ROOT/ALBION_DENIA_PORT"
+  },
+  {
+    "old": "tts/GPT-sovits/audio",
+    "new": "tts/ref_audio",
+    "category": "reorg-B-brain-memory-tts-20261101",
+    "note": "未跟踪资产（318.6 MB）：仓库脚本改为按 <仓库>/tts/ref_audio 解析，实搬见 _tmp/reorg/move_untracked_B.ps1"
+  },
+  {
+    "old": "tts/GPT-sovits/{api.py,api_v2.py,webui.py,batch_inference.py,config.py,install.ps1,install.sh,go-webui.bat,go-webui.ps1,requirements.txt,extra-req.txt,LICENSE,README.md,.gitignore}",
+    "new": "",
+    "category": "reorg-B-brain-memory-tts-20261101",
+    "note": "上游文件原样、未被我们改过：git rm --cached 移出跟踪，本地保留；整个 install 目录忽略，由 ALBION_GSV_ROOT 指定"
+  },
   {
     "old": "pet/whisper_serve.py",
     "new": "ear/whisper_serve.py",
@@ -3313,15 +3394,88 @@
     "category": "step-6-directory-split-A",
     "note": "step-6"
   },
-  {"old":"shell/docs/albion/上游侵入点清单.md","new":"docs/albion/上游侵入点清单.md","category":"reorg-C-shell-upstream-trim-20261101","note":"我们自己的文档，先从上游文档站目录里搬出来再删 shell/docs"},
-  {"old":"shell/docs/albion/文件与目录说明.md","new":"docs/albion/文件与目录说明.md","category":"reorg-C-shell-upstream-trim-20261101","note":"同上；文内相对链接已改"},
-  {"old":"shell/docs","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"上游 AIRI 文档站（968 文件 / 462.1 MB，Vitepress + 8 语言内容）；移出 pnpm workspace 后 git rm -r，历史保留"},
-  {"old":"shell/integrations","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"上游聊天机器人（discord/satori/telegram/minecraft/twitter/vscode），332 文件 / 1.8 MB；桌宠构建不依赖"},
-  {"old":"shell/services","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"computer-use-mcp 服务，206 文件 / 1.6 MB；无 workspace 依赖（仅一个 dev-only smoke 脚本调用它的 CLI）"},
-  {"old":"shell/plugins","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"5 个上游插件样例，52 文件 / 0.1 MB；无 workspace 依赖"},
-  {"old":"shell/.agents","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"上游 AI 代理技能库，461 文件 / 1.3 MB；不在 pnpm workspace 内"},
-  {"old":"shell/packages/font-departure-mono","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"字体包，无任何引用"},
-  {"old":"shell/patches/mineflayer-pathfinder.patch","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"随 integrations/minecraft 一起删除（pnpm 报 UNUSED_PATCH）"},
-  {"old":"shell/patches/sponsorkit@17.1.0.patch","new":"","category":"reorg-C-shell-upstream-trim-20261101","note":"随 docs 的 sponsors 生成一起删除（pnpm 报 UNUSED_PATCH）"},
-  {"old":"shell/.github","new":"","category":"reorg-C-shell-upstream-trim-20261102","note":"上游 AIRI 的 CI/发布/PR 分诊/社区模板，30 文件；不在仓库根，GitHub 从不执行"}
+  {
+    "old": "shell/docs/albion/上游侵入点清单.md",
+    "new": "docs/albion/上游侵入点清单.md",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "我们自己的文档，先从上游文档站目录里搬出来再删 shell/docs"
+  },
+  {
+    "old": "shell/docs/albion/文件与目录说明.md",
+    "new": "docs/albion/文件与目录说明.md",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "同上；文内相对链接已改"
+  },
+  {
+    "old": "shell/docs",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "上游 AIRI 文档站（968 文件 / 462.1 MB，Vitepress + 8 语言内容）；移出 pnpm workspace 后 git rm -r，历史保留"
+  },
+  {
+    "old": "shell/integrations",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "上游聊天机器人（discord/satori/telegram/minecraft/twitter/vscode），332 文件 / 1.8 MB；桌宠构建不依赖"
+  },
+  {
+    "old": "shell/services",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "computer-use-mcp 服务，206 文件 / 1.6 MB；无 workspace 依赖（仅一个 dev-only smoke 脚本调用它的 CLI）"
+  },
+  {
+    "old": "shell/plugins",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "5 个上游插件样例，52 文件 / 0.1 MB；无 workspace 依赖"
+  },
+  {
+    "old": "shell/.agents",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "上游 AI 代理技能库，461 文件 / 1.3 MB；不在 pnpm workspace 内"
+  },
+  {
+    "old": "shell/packages/font-departure-mono",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "字体包，无任何引用"
+  },
+  {
+    "old": "shell/patches/mineflayer-pathfinder.patch",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "随 integrations/minecraft 一起删除（pnpm 报 UNUSED_PATCH）"
+  },
+  {
+    "old": "shell/patches/sponsorkit@17.1.0.patch",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261101",
+    "note": "随 docs 的 sponsors 生成一起删除（pnpm 报 UNUSED_PATCH）"
+  },
+  {
+    "old": "shell/.github",
+    "new": "",
+    "category": "reorg-C-shell-upstream-trim-20261102",
+    "note": "上游 AIRI 的 CI/发布/PR 分诊/社区模板，30 文件；不在仓库根，GitHub 从不执行"
+  },
+  {
+    "old": "tts/irodori/data_lora/albion_v5_labels.json",
+    "new": "tts/irodori-v5/data/albion/albion_v5_labels.json",
+    "category": "v41-retire-20261218",
+    "note": "步骤 #90 下线 v4.1：迁移 albion_v5_labels.json 到 v5 数据目录，更新 tools/prepare_albion_v5.py 默认路径"
+  },
+  {
+    "old": "tts/irodori/{train.py,infer.py,gradio_app*.py,prepare_manifest.py,convert_checkpoint_to_safetensors.py,quantize_checkpoint.py,configs/,docs/parameters.md,README.md,pyproject.toml,uv.lock,requirements.txt,.python-version,irodori_tts/{dataset,optim,progress,gradio_emoji_palette}.py}",
+    "new": "",
+    "category": "v41-retire-20261218",
+    "note": "步骤 #90 下线 v4.1：移除无 import 依赖的上游 v4.1 脚本/配置（保留 render_queue.py:667 及测试所需的 irodori_tts 最小运行时包与 LICENSE）"
+  },
+  {
+    "old": "config/rebuild/{tts-environment.json,adapters/}",
+    "new": "",
+    "category": "v41-retire-20261218",
+    "note": "步骤 #90 下线 v4.1：移除 v4.1 依赖快照与 v4.1 LoRA adapter_config 归档，runtime.json 与 assets.json 切为 v5"
+  }
 ]

@@ -171,11 +171,11 @@ def request_kwargs(text, text_tagged, style_caption, seed, cfg, assets):
 
 
 def _check_import_root(root):
-    """已经导入了 `irodori_tts` 时，确认它来自 v5 目录；来自别处（v4.1）才报错。
+    """已经导入了 `irodori_tts` 时，确认它来自 v5 目录；来自别处才报错。
 
     2026-12-17：`token_count()` 自己会先导入 v5 的这个包 ⇒ 「先数 token、后加载模型」时
     `sys.modules` 里已经有 `irodori_tts` 了，原来那条「有就报错」会误伤。只有包**不在**
-    v5 目录下（也就是 v4.1 那套）才不允许同进程共用。
+    v5 目录下时才不允许同进程共用。
     """
     mod = sys.modules.get("irodori_tts")
     where = getattr(mod, "__file__", None) if mod is not None else None
@@ -188,12 +188,12 @@ def _check_import_root(root):
     except ValueError:          # 不同盘符等
         inside = False
     if not inside:
-        raise RuntimeError("irodori_tts 已经按别的版本导入过（%s）：v5 与 v4.1 包同名，不能同进程共用"
-                           % where)
+        raise RuntimeError("irodori_tts 已经按别的版本导入过（%s）：必须使用 %s 下的 v5 包"
+                           % (where, root))
 
 
 class Engine:
-    """常驻 v5 运行时 + 与 v4.1 `_run_infer` 同签名的一步合成。"""
+    """常驻 v5 运行时与一步合成封装。"""
 
     def __init__(self, refs_for_ship=None, environ=None, log=print):
         self._cfg = None
@@ -205,6 +205,25 @@ class Engine:
         self._meta_cache = None
         self._tok = {}
         self._n = 0
+
+    def ship_status(self, ship, refs=()):
+        """该船在 v5 下实际挂上的资产路径与加载状态（供 /health 与启动打印共用）。"""
+        assets = resolve_assets(ship, self.cfg, refs)
+        loaded_adapters = getattr(self._runtime, "_lora_adapter_names", None)
+        lora_loaded = bool(
+            assets["lora"]
+            and isinstance(loaded_adapters, dict)
+            and any(os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(assets["lora"]))
+                    for p in loaded_adapters)
+        )
+        return {
+            "lora": bool(assets["lora"]),
+            "lora_path": assets["lora"],
+            "lora_loaded": lora_loaded,
+            "ref_embed": bool(assets["embed"]),
+            "embed_path": assets["embed"],
+            "refs": len(assets["refs"]),
+        }
 
     # ---------------- 配置 / 路径 ----------------
     @property

@@ -103,9 +103,7 @@ WSL2 的配置：`networkingMode=mirrored`，无 CPU/内存上限，WSL 内可�
 
 ## 权重
 
-本仓自己训练的产物不公开，分别存放在作者私有仓库 `mydosu/Albion-Companion-Wife` 的 Releases：
-- **当前默认 v5**：`weights-v5-20261218`（阿尔比恩 LoRA@100 + 说话人嵌入@1250；公开复现缺这两项时会退回 `tts/ref_audio/albion/` 参考音、不挂 LoRA，详见 [docs/REBUILD.md](docs/REBUILD.md)）。
-- **旧 v4.1 归档**：`weights-v1`（33 个文件、约 1.48 GB，`tools/restore_weights.py` 按 `config/rebuild/assets.json` 校验恢复）。
+本仓自己训练的产物不公开，当前使用作者私有仓库 `mydosu/Albion-Companion-Wife` Release `weights-v5-20261218`（阿尔比恩 LoRA@100 + 说话人嵌入@1250；公开复现缺这两项时会退回 `tts/ref_audio/albion/` 参考音、不挂 LoRA，详见 [docs/REBUILD.md](docs/REBUILD.md)）。`tools/restore_weights.py` 按 `config/rebuild/assets.json` 校验本机角色模型包。
 
 第三方基础模型（如 `Aratako/Irodori-TTS-v5-Small`）、角色模型资产**不在本仓**，请从各自来源获取。
 

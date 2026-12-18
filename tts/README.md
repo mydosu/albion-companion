@@ -11,7 +11,7 @@ stream 运维日志带日期时区；正文只记录长度和 SHA256。
 
 | 目录 | 当前职责 |
 |---|---|
-| `irodori/` | 后端 :9889（默认 `v5` 调 `../irodori-v5/.venv`，显式 `v4` 才回退旧 `.venv`）、准备/翻译桥 :9881（跑在 `../stream/.venv`）、情感规划/渲染与历史训练工具 |
+| `irodori/` | 后端 :9889（使用 `../irodori-v5/.venv`）、准备/翻译桥 :9881（跑在 `../stream/.venv`）与情感规划/渲染服务代码 |
 | `stream/` | 壳使用的 unspeech 流式网关 :9885 与轻量服务 `.venv`（Python 3.12，供 :9881 / :9885 共用） |
 | `irodori-v5/` | Irodori-TTS v5 上游克隆 + v5-Small 底模/自训权重 + Python 3.12 `.venv`（整目录忽略，不入库） |
 | `gsv/` | GPT-SoVITS（中文角色 Denia）**适配层**：launch、推理配置、README；上游代码与权重不在仓库 |

@@ -32,8 +32,7 @@ class BackendWarmupTests(unittest.TestCase):
             else patch.dict(os.environ)
         )
         try:
-            with patch.dict(sys.modules, {"infer": SimpleNamespace(InferenceRuntime=Runtime)}), \
-                 patch.object(render_queue, "TOKEN_COUNT", None), \
+            with patch.object(render_queue, "TOKEN_COUNT", None), \
                  patch.object(render_queue, "TOKEN_LIMIT", render_queue.TOKEN_LIMIT), \
                  patch.object(render_queue, "MALE_GUARD_MODE", render_queue.MALE_GUARD_MODE), \
                  patch.object(render_queue, "MAX_TEXT_CHARS", render_queue.MAX_TEXT_CHARS), \
@@ -56,6 +55,14 @@ class BackendWarmupTests(unittest.TestCase):
         backend._queue._synth = synth
         backend._queue._encode = lambda wave, sr, fmt: b"offline audio"
         with TestClient(backend.app) as client:
+            health = client.get("/health")
+            self.assertEqual(health.status_code, 200)
+            body = health.json()
+            self.assertEqual(body["engine"], "v5")
+            self.assertFalse(body["model_loaded"])
+            self.assertIn("albion", body["ships"])
+            self.assertTrue({"lora", "lora_path", "lora_loaded", "ref_embed", "embed_path", "refs"}
+                            <= set(body["ships"]["albion"]))
             for path in ("/tts", "/tts_stream"):
                 response = client.post(path, json={"text": "こんにちは。", "voice": "taihou"})
                 self.assertEqual(response.status_code, 200)

@@ -303,16 +303,12 @@ class PrepareResult:
 # 对应 `inference_runtime` 里 `fixed_target_latent_steps` 那条「long-tail stability」警告。
 # 58 字（12 秒）的块复测全部完整 ⇒ 在**生成 ja_segments 的地方**把超过 60 字的子段再切开，
 # 9885 已经支持一个单元带多个子段（逐个 sub_index 送渲染），切点放这里不动 9885 的契约。
-# 2026-12-17 v5：切段上限按引擎给（`ALBION_TTS_ENGINE`，与 9889 读同一份 local.env）：
-#   v4.1 = 60 朗读字（上面实测的上限）；
-#   v5   = 120 朗读字（v5 一次能合成 60 秒，少切几刀少一个气口）；
-# `ALBION_JA_SEG_MAX` 可显式覆盖（任何引擎都生效；v4.1 不写就还是 60）。
-JA_SEG_MAX_V4 = 60
+# 2026-12-18 v5：v4.1 已下线，默认切段上限 120 朗读字；`ALBION_JA_SEG_MAX` 可显式覆盖。
 JA_SEG_MAX_V5 = 120
 
 
 def ja_seg_max(environ=None):
-    """这个进程该用的切段上限（朗读字）。非法/非正的覆盖值按引擎默认。"""
+    """这个进程该用的切段上限（朗读字）。非法/非正的覆盖值按默认 120。"""
     raw = str((os.environ if environ is None else environ)
               .get("ALBION_JA_SEG_MAX", "") or "").strip()
     if raw:
@@ -322,7 +318,7 @@ def ja_seg_max(environ=None):
                 return n
         except ValueError:
             pass
-    return JA_SEG_MAX_V5 if tts_engine.engine_name(environ) == "v5" else JA_SEG_MAX_V4
+    return JA_SEG_MAX_V5
 
 
 JA_SEG_MAX = ja_seg_max()
@@ -1126,33 +1122,16 @@ class PrepareService:
         规划器按日语表面线索定的族/档整片盖掉）。emoji 不受这条限制，行为与以前一致。
         """
         caption_on = translated and voice_caption.voice_caption_on()
-        emoji_on = voice_caption.voice_emoji_on()
-        v5_engine = tts_engine.engine_name() == "v5"
-        # 亲密码本锚**不依赖翻译腿的情绪**（2026-11-10 直出日语）：亲密段由脑直接写日语，
-        # 单元走的是日语直通（`translated=False`）。原来 `caption_on` 把整块都关了 ⇒ 直通时
-        # 连 `intimate_codebook_anchor` 都不跑，亲密句只能拿自由描述/规划器自己的判断。
-        # 这里把两件事拆开：锚看 `ALBION_VOICE_CAPTION` 开关，**自由描述**仍只在真翻译过时写
-        # （直通没有情绪标量，写出来几乎全是 neutral 档，会把族/档整片盖掉）。
+        # v5 未训 emoji（OOV 字节 token 会合成杂音）：统一剥除任何自带/不受控 emoji，不再追加。
         anchor_on = voice_caption.voice_caption_on()
-        if not anchor_on and not emoji_on and not v5_engine:
-            return ja_text, None
         if not isinstance(emo, dict):
             emo = {}            # 锚要写 hint/intimate_anchor：没有情绪依据时也得有个落点
         zh_text = req.raw_text or req.speech_text
-        sob = voice_caption.sob_of(zh_text, ja_text)
         extra = {}
-        text = ja_text
-        if emoji_on or v5_engine:
-            text, stripped = voice_caption.strip_emoji(text)
-            if stripped:
-                print("[voice] unit=%s 剥掉 %d 个不受控 emoji" % (req.unit_id, stripped),
-                      flush=True)
-            # v5 未训 emoji（OOV 字节 token 会合成杂音）：只剥不追加；v4.1 照旧追加。
-            if emoji_on and not v5_engine:
-                pick = voice_caption.pick_emoji(req.raw_text, req.speech_text, ja_text, sob=sob)
-                key = (req.session_id, req.generation)
-                if pick and self._emoji_budget.take(key):
-                    text = text.rstrip() + pick
+        text, stripped = voice_caption.strip_emoji(ja_text)
+        if stripped:
+            print("[voice] unit=%s 剥掉 %d 个不受控 emoji" % (req.unit_id, stripped),
+                  flush=True)
         if anchor_on:
             # 哭腔延续：把本单元之前的中文原文交给 caption（同一段落最后 2 句里有哭就延续）；
             # `ALBION_VOICE_CARRY=0` 或没有前文时与以前逐字段一致。😭 仍只判本句。

@@ -45,8 +45,8 @@ import session_text as ST     # noqa: E402
 import stream_server as SS    # noqa: E402
 import voice_caption as VC   # noqa: E402
 
-ON = {"ALBION_TTS_ENGINE": "v4", VC.VOICE_CAPTION_ENV: "1", VC.VOICE_EMOJI_ENV: "1"}
-OFF = {"ALBION_TTS_ENGINE": "v4", VC.VOICE_CAPTION_ENV: "0", VC.VOICE_EMOJI_ENV: "0"}
+ON = {"ALBION_TTS_ENGINE": "v5", VC.VOICE_CAPTION_ENV: "1", VC.VOICE_EMOJI_ENV: "1"}
+OFF = {"ALBION_TTS_ENGINE": "v5", VC.VOICE_CAPTION_ENV: "0", VC.VOICE_EMOJI_ENV: "0"}
 
 
 def req(unit_id="u0", speech="今天有点累了", raw=None, session="s1", gen=1, prefix=""):
@@ -523,13 +523,13 @@ class TestBridgeCarry(unittest.TestCase):
 
 
 class TestBridgeOutput(unittest.TestCase):
-    def test_switch_off_is_byte_identical(self):
-        """开关关着：没有 voice_caption，emoji 原样保留（逐字符等于以前）。"""
+    def test_switch_off_strips_emoji_without_caption(self):
+        """v5 下即使开关关着，也不写 voice_caption 且统一剥除 OOV emoji。"""
         with mock.patch.dict(os.environ, OFF, clear=False):
             service, _ = svc(ja="ふふ、そうなんだ😊")
             res = prepare(service, req())
         seg = res.ja_segments[0]
-        self.assertEqual(seg["text"], "ふふ、そうなんだ😊")     # 模型自己写的 emoji 不动
+        self.assertEqual(seg["text"], "ふふ、そうなんだ")
         self.assertNotIn("voice_caption", seg)
 
     def test_switch_on_adds_valid_caption(self):
@@ -621,13 +621,13 @@ class TestBridgeOutput(unittest.TestCase):
         self.assertEqual(seg["emotion"], emo)
         self.assertEqual(seg["voice_caption"], VC.caption_for(emo))
 
-    def test_emoji_still_added_on_japanese_direct(self):
-        """emoji 行为不变：日语直通照旧按台词加（这次只挡描述与情绪提示）。"""
+    def test_emoji_not_added_on_japanese_direct(self):
+        """v5 下日语直通同样不加 emoji、不加描述与情绪提示。"""
         with mock.patch.dict(os.environ, ON, clear=False):
             service, _ = svc()
             res = prepare(service, req(speech="ふふ、そうなんだ。"))
         seg = res.ja_segments[0]
-        self.assertTrue(seg["text"].endswith("🤭"), seg["text"])
+        self.assertEqual(seg["text"], "ふふ、そうなんだ。")
         self.assertNotIn("voice_caption", seg)
 
     def test_caption_confirmed_invalid_is_dropped(self):
@@ -638,26 +638,18 @@ class TestBridgeOutput(unittest.TestCase):
                 res = prepare(service, req())
         self.assertNotIn("voice_caption", res.ja_segments[0])
 
-    def test_emoji_strip_and_single_quota(self):
-        """白名单外的剥掉；同一回复只加 1 个（第二句不再加）。"""
+    def test_emoji_strip_and_never_appends_in_v5(self):
+        """v5 剥除不受控 emoji 且不追加任何 emoji。"""
         with mock.patch.dict(os.environ, ON, clear=False):
             service, _ = svc(ja="ふふ、そうなんだ😊", emo={"valence": 0.6, "arousal": 0.5})
             first = prepare(service, req("u0", speech="哈哈，真的吗", raw="哈哈，真的吗"))
             second = prepare(service, req("u1", speech="哈哈，又来了", raw="哈哈，又来了"))
         t0 = first.ja_segments[0]["text"]
         t1 = second.ja_segments[0]["text"]
-        self.assertNotIn("😊", t0)                  # 非法/不受控的 emoji 剥掉了
-        self.assertTrue(t0.endswith("🤭"), t0)      # 只在句末加一个
-        self.assertEqual(t0.count("🤭"), 1)
-        self.assertFalse(t1.endswith("🤭"), t1)     # 同一回复第二个单元不再加
+        self.assertNotIn("😊", t0)
+        self.assertNotIn("🤭", t0)
         self.assertNotIn("😊", t1)
-
-    def test_new_generation_resets_quota(self):
-        with mock.patch.dict(os.environ, ON, clear=False):
-            service, _ = svc(ja="ふふ、そうなんだ", emo={"valence": 0.6, "arousal": 0.5})
-            prepare(service, req("u0", session="s1", gen=1))
-            nxt = prepare(service, req("u0", session="s1", gen=2))
-        self.assertTrue(nxt.ja_segments[0]["text"].endswith("🤭"))
+        self.assertNotIn("🤭", t1)
 
     def test_emoji_only_when_line_actually_laughs(self):
         with mock.patch.dict(os.environ, ON, clear=False):
@@ -665,8 +657,8 @@ class TestBridgeOutput(unittest.TestCase):
             res = prepare(service, req(speech="好的，我知道了。", raw="好的，我知道了。"))
         self.assertFalse(res.ja_segments[0]["text"].endswith(("🤭", "😮‍💨", "🥱", "😭")))  # 😭 也不在句末
 
-    def test_real_cry_gets_sob_caption_and_emoji(self):
-        """（大哭）→ 真哭：sob 描述 + 句末 😭（真哭是唯一会带 😭 的路径）。"""
+    def test_real_cry_gets_sob_caption_without_emoji(self):
+        """（大哭）→ 真哭：v5 给 sob 描述，且不追加 😭。"""
         with mock.patch.dict(os.environ, ON, clear=False):
             service, _ = svc(ja="ごめんなさい……っ、わたし、もう……",
                              emo={"phonation": "breathy", "arousal": 0.3,
@@ -675,7 +667,7 @@ class TestBridgeOutput(unittest.TestCase):
                                        raw="（大哭）对不起，我、我已经……"))
         seg = res.ja_segments[0]
         self.assertEqual(seg["voice_caption"], VC.compose_caption("sob", "normal"))
-        self.assertTrue(seg["text"].endswith("😭"), seg["text"])
+        self.assertFalse(seg["text"].endswith("😭"), seg["text"])
 
     def test_about_to_cry_is_cry_and_has_no_emoji(self):
         """生产实测那句：breathy + 呜呜 + 要哭 → cry 描述（不是 coq），且不加 😭。"""

@@ -31,7 +31,7 @@ flowchart LR
 | 耳朵 | `ear/start_ear.bat` → `ear/whisper_serve.py` | `tests/ear/check_ear.py`，模型在本地 `ear/models/` |
 | 眼睛 | `eyes/capture_agent.py`、启动脚本 | `eyes/README.md`；脑里 `look` 打的就是它的 :8790 |
 | 状态摆件 | `widget/albion_status_widget.pyw` | 本地位置状态不入库 |
-| 语音后端（二选一） | `v5`（默认，对应传统 `irodori` 路径）：`tts/irodori/start_backend.bat` → 用不入库的 `tts/irodori-v5/.venv` 跑 `irodori_serve.py`，经 `engine_v5.py` 加载 v5-Small 与自训权重（显式设 `ALBION_TTS_ENGINE=v4` 才回退旧 `tts/irodori/.venv` v4.1，待下线清理）；`gsv`：`tts/gsv/start_denia.bat` → 上游 GPT-SoVITS `api_v2.py` :9880（由 `config/local.env` 的 `ALBION_TTS_ENGINE` 决定） | `ships.json`，`tests/tts/` |
+| 语音后端（二选一） | `v5`（默认，对应传统 `irodori` 路径）：`tts/irodori/start_backend.bat` → 用不入库的 `tts/irodori-v5/.venv` 跑 `irodori_serve.py`，经 `engine_v5.py` 加载 v5-Small 与自训权重（v4.1 已下线，填 `v4` 按 `v5` 跑）；`gsv`：`tts/gsv/start_denia.bat` → 上游 GPT-SoVITS `api_v2.py` :9880（由 `config/local.env` 的 `ALBION_TTS_ENGINE` 决定） | `ships.json`，`tests/tts/` |
 | 准备/翻译桥 | `tts/irodori/start_bridge.bat`（用 `tts/stream/.venv` 启动）→ `bridge.py` + `bridge_v2.py` | 默认 `codex` 历史分支：Command Code 主路，Codex CLI 最终退路；`api` 需独立 key |
 | 流式切句与会话 | `tts/stream/start_stream.bat`（用 `tts/stream/.venv` 启动）→ `stream_server.py` + `session_text.py` | `tests/tts/test_credit_patience.py` 与壳音频 tests |
 | Denia（中文角色，和 Irodori 二选一） | `tts/gsv/start_denia.bat` → 上游 GPT-SoVITS `api_v2.py` :9880 | `tts/gsv/README.md`（`ALBION_GSV_ROOT`、`ALBION_GSV_DEVICE`、权重、参考音）；`ALBION_TTS_ENGINE=gsv` 时流式网关直接调桥 `/v1/audio/speech` |

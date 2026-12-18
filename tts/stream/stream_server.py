@@ -153,17 +153,19 @@ class Config:
         self.irodori_url = kw.get("irodori_url") or os.environ.get("IRODORI_URL", "http://127.0.0.1:9889")
         # TTS 引擎二选一（和 launch/start_all.bat 读同一份 config/local.env；一键启动会把它
         # 经 load_env.bat 放进环境变量，所以这里只需读 env）：
-        #   irodori（默认）= 桥 /v2/prepare（中译日）→ Irodori /v2/plan + /v2/render（流式）
-        #   gsv           = 不翻译、不规划：中文原文 → 桥 /v1/audio/speech(voice=denia) → 整条 WAV
-        # 2026-12-17：同一个变量在 9889 那边还选 Irodori 版本（v4/v5）。网关这边 v4/v5 都走
-        # Irodori 路线，只有 gsv 才换后端；壳那侧协议两边完全一样。
+        #   irodori/v5（默认）= 桥 /v2/prepare（中译日）→ Irodori v5 /v2/plan + /v2/render（流式）
+        #   gsv               = 不翻译、不规划：中文原文 → 桥 /v1/audio/speech(voice=denia) → 整条 WAV
+        # v4 已下线，写 v4 按 v5 跑并打一行提示；壳那侧协议两边完全一样。
         # 进程启动时固定（换引擎要重启服务），和 plan_version 一样不做会话内热切。
         self.engine = (os.environ.get("ALBION_TTS_ENGINE")
                        or kw.get("engine") or "irodori").strip().lower()
-        if self.engine in ("v4", "v5"):
+        if self.engine == "v5":
             self.engine = "irodori"
-        if self.engine not in ("irodori", "gsv"):
-            print("[stream] 未知 ALBION_TTS_ENGINE=%r，回落 irodori" % self.engine, flush=True)
+        elif self.engine == "v4":
+            print("[stream] ALBION_TTS_ENGINE=v4（v4.1 已下线），改按 v5 跑", flush=True)
+            self.engine = "irodori"
+        elif self.engine not in ("irodori", "gsv"):
+            print("[stream] 未知 ALBION_TTS_ENGINE=%r，回落 v5" % self.engine, flush=True)
             self.engine = "irodori"
         self.voices = list(kw.get("voices") or ("albion", "taihou", "shinano", "brest", "jinshi"))
         self.default_voice = kw.get("default_voice") or self.voices[0]
@@ -715,7 +717,7 @@ class Coordinator:
         # 2026-11-09：子段还可能带 `intimate`（桥判了亲密码本锚，见 bridge_v2.intimate_codebook_anchor）。
         # 它只用来选句尾气口（`ALBION_GAP_INTIMATE`），不参与规划/渲染；缺字段 = 非亲密，行为不变。
         # 2026-12-17：子段还可能带 `text_tagged`（`ALBION_VOICE_TAGS=1` 时桥给 v5 写的带标签文本）。
-        # 原样透传给 9889；v4.1 引擎收到会忽略（念的/日志/字幕都还是 `text`）。没有就一个字段都不加。
+        # 原样透传给 9889（念 text_tagged，日志/字幕仍用 text）。没有就一个字段都不加。
         segments = [(s.get("sub_index", i), (s.get("text") or "").strip(), s.get("emotion"),
                      s.get("voice_caption"), bool(s.get("intimate")),
                      str(s.get("text_tagged") or "").strip() or None)
@@ -909,7 +911,7 @@ class Coordinator:
                           "family": plan.get("family", "neutral"), "caption": plan.get("caption", ""),
                           "cfg": plan.get("cfg", 3.0), "scene_id": plan.get("scene_id", 1)}
                 if text_tagged:
-                    # 2026-12-17：带标签文本只给 9889 合成用（v5 念它 / v4.1 忽略）；字幕与日志仍是 ja_text
+                    # 2026-12-17：带标签文本只给 9889 v5 合成用；字幕与日志仍是 ja_text
                     u_body["text_tagged"] = text_tagged
                 if plan.get("tier") is not None:        # v3 才有的诊断字段，v2 请求里不出现
                     u_body["tier"] = plan["tier"]

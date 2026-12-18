@@ -1,5 +1,5 @@
 {
-  "captured_on": "2026-10-16",
+  "captured_on": "2026-12-18",
   "brain": {
     "kind": "pi",
     "repo_snapshot": "brain",
@@ -15,16 +15,17 @@
   },
   "windows": {
     "tts": {
-      "python": "3.10.20",
-      "interpreter": "tts/irodori/.venv/Scripts/python.exe"
+      "python": "3.12.13",
+      "interpreter": "tts/irodori-v5/.venv/Scripts/python.exe",
+      "service_interpreter": "tts/stream/.venv/Scripts/python.exe"
     },
     "stt": {
-      "python": "3.9.13",
-      "interpreter": "tts/GPT-sovits/runtime/python.exe"
+      "python": "3.10.20",
+      "interpreter": "ear/.venv/Scripts/python.exe"
     }
   },
   "release": {
     "repository": "mydosu/Albion-Companion-Wife",
-    "tag": "weights-v1"
+    "tag": "weights-v5-20261218"
   }
 }

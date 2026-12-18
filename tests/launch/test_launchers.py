@@ -168,13 +168,14 @@ class Launchers(unittest.TestCase):
             self.assertEqual(bats, ["start_backend.bat", "start_bridge.bat", "start_stream.bat", "start_ear.bat"], val)
             self.assertIn("启动 TTS 后端 :9889（v5 引擎）", out, val)
 
-    def test_explicit_v4_keeps_v4_branch(self):
+    def test_retired_v4_falls_back_to_v5(self):
         (self.root / "config").mkdir(exist_ok=True)
         (self.root / "config" / "local.env").write_text("ALBION_TTS_ENGINE=v4\n", encoding="utf-8")
         out, rows = self.run_entry("launch/start_all.bat", "dev")
         bats = [Path(r["Bat"]).name for r in rows if r["Bat"]]
         self.assertEqual(bats, ["start_backend.bat", "start_bridge.bat", "start_stream.bat", "start_ear.bat"])
-        self.assertIn("启动 TTS 后端 :9889（v4 引擎）", out)
+        self.assertIn("ALBION_TTS_ENGINE=v4（v4.1 已下线），改按 v5 跑", out)
+        self.assertIn("启动 TTS 后端 :9889（v5 引擎）", out)
 
     def test_gsv_engine_starts_denia_and_skips_irodori(self):
         (self.root / "config").mkdir(exist_ok=True)

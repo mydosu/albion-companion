@@ -20,13 +20,13 @@
 
 | 端口 | 是什么 | 谁拉起 |
 |---|---|---|
-| `9889` | Irodori-TTS 后端（**5 船一个进程**，当前默认 `v5`，`tts/irodori-v5/.venv` 启动 `irodori_serve.py`；显式 `v4` 才回退旧 v4.1） ✓；和 `9880` **二选一** | `tts\irodori\start_backend.bat` |
+| `9889` | Irodori-TTS 后端（**5 船一个进程**，当前 v5，`tts/irodori-v5/.venv` 启动 `irodori_serve.py`） ✓；和 `9880` **二选一** | `tts\irodori\start_backend.bat` |
 | `9885` | **流式 TTS**：切句、播放时序与会话（用轻量 `tts\stream\.venv`；两种引擎都起） | `tts\stream\start_stream.bat` |
 | `9881` | **桥**：OpenAI 兼容的语音接口 + 中文→日语翻译 ✓（用 `tts\stream\.venv` 启动 `bridge.py`；两种引擎都起） | `tts\irodori\start_bridge.bat` |
 | `9880` | Denia 专用的 GPT-SoVITS 后端（中文角色，和 `9889` **二选一**） | `tts\gsv\start_denia.bat` |
 | `9882` | 耳朵：中文语音识别（paraformer） ✓ | `ear\start_ear.bat` |
 
-**引擎二选一**：`config/local.env` 的 `ALBION_TTS_ENGINE=v5`（默认，空值、`irodori` 或未知值均按 `v5`；显式写 `v4` 为旧 v4.1 回退；走 `:9889`，中文台词由桥翻日语）
+**引擎二选一**：`config/local.env` 的 `ALBION_TTS_ENGINE=v5`（默认，空值、`irodori`、已下线的 `v4` 或未知值均按 `v5`；走 `:9889`，中文台词由桥翻日语）
 或 `gsv`（走 `:9880`，中文原文直接念，不翻译、不规划、整条 wav）。`launch/start_all.bat` 只拉起选中的那个；
 `gsv` 模式下 `:9885` 网关不调 `/v2/prepare`、`/v2/plan`、`/v2/render`，直接把每个单元的中文送桥
 `POST /v1/audio/speech {"voice":"denia"}`。设备由 `ALBION_GSV_DEVICE`（默认 cuda）覆盖，
@@ -72,7 +72,7 @@
 
 ## ③ 推理线：`:9889` 后端（单进程 5 船）
 
-- 启动：`tts\irodori\start_backend.bat` → 默认 `v5` 用 `..\irodori-v5\.venv\Scripts\python.exe -u irodori_serve.py`（显式 `ALBION_TTS_ENGINE=v4` 时才用 `.venv\Scripts\python.exe`） ✓
+- 启动：`tts\irodori\start_backend.bat` → `..\irodori-v5\.venv\Scripts\python.exe -u irodori_serve.py` ✓
 - 它是**一个进程里装 5 条船**（省显存、省加载时间）；HTTP 路径 `/tts` ✓
 - 加载约 15 秒（第一次更久），所以启动器里桥会**等它 10 秒**再起 ✓
 

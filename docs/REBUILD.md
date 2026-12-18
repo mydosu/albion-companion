@@ -41,24 +41,17 @@ pnpm -F @proj-airi/stage-tamagotchi build:unpack
 
 ## 权重与 Windows 环境
 
-Release 附件名与本地路径不同；工具按清单恢复 33 个权重并核验 SHA256。
-LoRA 到 `outputs/<训练名>/checkpoint_<步骤>/adapter_model.safetensors`；
-speaker 到 `outputs/<训练名>/checkpoint_<步骤>.speaker.safetensors`。
-必需的 `adapter_config.json` 已保存到 `config/rebuild/adapters/`，安装时一起恢复。
+自训 v5 权重（LoRA@100 + 说话人嵌入@1250）见下文 `weights-v5-20261218`；`config/rebuild/assets.json` 与 `tools/restore_weights.py` 校验本机角色模型包（`albion.zip`、`albion-spine-38.zip`）。
 
 ```powershell
 Set-Location D:\AI\Wife
-python tools/restore_weights.py --download --install
 python tools/restore_weights.py
 ```
 
-下载缓存在忽略的 `.local/downloads/weights-v1/`。只安装缺失文件，拒绝覆盖不同版本。
-仅自训权重成功不代表全部资产已齐，遇到基础/角色资产缺失仍返回非零。
-以下从你的合法私人离线备份或对应来源恢复：
+遇到基础/角色资产缺失时返回非零。以下从你的合法私人离线备份或对应来源恢复：
 
 | 位置 | 恢复内容 |
 |---|---|
-| `tts/irodori/checkpoints/model.safetensors` | 仅旧 v4.1 回退（`ALBION_TTS_ENGINE=v4`）用；默认 `v5` 不需要它（v5 底模见下文） |
 | `shell/packages/stage-ui/src/assets/live2d/models/albion.zip` | 本机角色 Live2D 包 |
 | `shell/packages/stage-ui/src/assets/spine/models/albion-spine-38.zip` | 本机角色 Spine 包（装扮 B） |
 | `shell/packages/stage-ui-spine/src/assets/author-models/` | 派生交互 spec（`albion-spec-a.json`、`albion-spec-b.json`）、装扮 A（`albion-spine-38-costume-a.zip`）与触摸语音（`voice/*.wav`）；前几项由 `Model.vue:28-32` 静态 import，缺了 `build:unpack` 会报错；只用自己模型要改 `Model.vue` 第 28–32 行 |
@@ -66,12 +59,11 @@ python tools/restore_weights.py
 | `tts/ref_audio/<角色>/` | 参考音频；后端优先 `004.wav`、`068.wav`、`072.wav`、`003.wav`，缺时取已有 WAV（公开用户无私有 v5 权重时，albion 也退回这里） |
 | `ear/.venv/` | 耳朵专属 Python 3.10 环境（CPU 版 torch + funasr）；`uv sync --directory ear` 建 |
 | `tts/stream/.venv/` | 轻量服务 venv（Python 3.12，`uv sync --directory tts/stream --frozen` 建）：`:9881` 桥与 `:9885` 流式网关默认使用（约 60 MB） |
-| `tts/irodori-v5/.venv/` | Irodori v5 后端专属 Python 3.12 + CUDA 环境（`:9889` 默认引擎用；见下文「Irodori v5 环境与权重」） |
+| `tts/irodori-v5/.venv/` | Irodori v5 后端专属 Python 3.12 + CUDA 环境（`:9889` 后端用；见下文「Irodori v5 环境与权重」） |
 | `tts/GPT-sovits/runtime/` | 只给 GSV/Denia 用（Python 3.9.13）；耳朵改用 `ear/.venv`（uv），眼睛与 check_all 用系统 Python |
-| `tts/irodori/.venv/` | 仅旧 v4.1 回退（`ALBION_TTS_ENGINE=v4`，Python 3.10.20 + torch 2.10.0+cu128）；默认安装不再创建 |
 | Hugging Face 缓存 | checkpoint 所需 codec/tokenizer，可按上游源码下载或恢复离线缓存 |
 
-`tts/stream/` 与 `ear/` 均提供 `pyproject.toml` 与 `uv.lock`，直接用 `tools/setup/setup_tts_env.ps1`（或 `uv sync --directory tts/stream --frozen` + 下文 v5 的 `uv sync`）即可按锁建好默认 TTS 服务与 v5 后端环境；旧 v4.1 的 `tts/irodori/` 安装命令只在显式走 `ALBION_TTS_ENGINE=v4` 回退时才需要。
+`tts/stream/` 与 `ear/` 均提供 `pyproject.toml` 与 `uv.lock`，直接用 `tools/setup/setup_tts_env.ps1`（或 `uv sync --directory tts/stream --frozen` + 下文 v5 的 `uv sync`）即可按锁建好默认 TTS 服务与 v5 后端环境。
 
 ```powershell
 Set-Location D:\AI\Wife
@@ -86,7 +78,7 @@ STT 当前默认 CPU paraformer，由 `ear/` 独立的 uv 项目管理（Python 
 
 ## Irodori v5 环境与权重
 
-**当前默认引擎为 `v5`**（`ALBION_TTS_ENGINE=v5`，空值 / `irodori` / 未知值均按 `v5`；`gsv` 为 Denia 中文后端；仅显式写 `v4` 才走旧 v4.1 回退分支）。Irodori v5 放在独立目录 `tts/irodori-v5/`（整目录在 `.gitignore` 中忽略，不入本仓库），自带 `.git`、`.venv`、基础权重与训练输出；9889 服务复用 `tts/irodori/irodori_serve.py`，默认由 `tts/irodori/start_backend.bat` 自动使用 `tts/irodori-v5/.venv` 启动，并经 `tts/irodori/engine_v5.py` 调用 v5 合成腿；`:9881` 桥与 `:9885` 流式网关则使用轻量服务 venv `tts/stream/.venv`（Python 3.12，`uv sync --directory tts/stream --frozen`）。
+**当前引擎为 `v5`**（`ALBION_TTS_ENGINE=v5`，空值 / `irodori` / 已下线的 `v4` / 未知值均按 `v5`；`gsv` 为 Denia 中文后端）。Irodori v5 放在独立目录 `tts/irodori-v5/`（整目录在 `.gitignore` 中忽略，不入本仓库），自带 `.git`、`.venv`、基础权重与训练输出；9889 服务复用 `tts/irodori/irodori_serve.py`，由 `tts/irodori/start_backend.bat` 使用 `tts/irodori-v5/.venv` 启动，并经 `tts/irodori/engine_v5.py` 调用 v5 合成腿；`:9881` 桥与 `:9885` 流式网关则使用轻量服务 venv `tts/stream/.venv`（Python 3.12，`uv sync --directory tts/stream --frozen`）。
 
 - 上游仓库：`https://github.com/Aratako/Irodori-TTS`
 - 本机当前提交：`7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1`（`7b511d3`）
@@ -100,7 +92,7 @@ git checkout 7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1
 uv sync --frozen --extra cu128 --no-install-package silentcipher
 ```
 
-**不加水印**：本项目合成音频只在本机与私有仓库使用，不公开，所以 **v5 不装 SilentCipher**（上游 `irodori_tts/watermark.py` 把该包当可选依赖，缺包时自动跳过水印，日志打一句 "generated audio will not be watermarked"）。上游 `uv.lock` 仍列着 `silentcipher`，因此 `uv sync` 必须带 `--no-install-package silentcipher`（`tools/setup/setup_tts_env.ps1` 已固定带这个参数）；已建好的环境里卸掉它用 `uv pip uninstall --python tts\irodori-v5\.venv\Scripts\python.exe silentcipher`，别整个重 sync。显式回退的 v4.1（`ALBION_TTS_ENGINE=v4`，`tts/irodori/.venv` 里仍装着 silentcipher）由 `IRODORI_WATERMARK=0` 关掉水印（`tts/irodori/irodori_tts/inference_runtime.py:1513`；写进 `config/local.env`，见 `config/local.env.example`）。
+**不加水印**：本项目合成音频只在本机与私有仓库使用，不公开，所以 **v5 不装 SilentCipher**（上游 `irodori_tts/watermark.py` 把该包当可选依赖，缺包时自动跳过水印，日志打一句 "generated audio will not be watermarked"）。上游 `uv.lock` 仍列着 `silentcipher`，因此 `uv sync` 必须带 `--no-install-package silentcipher`（`tools/setup/setup_tts_env.ps1` 已固定带这个参数）；已建好的环境里卸掉它用 `uv pip uninstall --python tts\irodori-v5\.venv\Scripts\python.exe silentcipher`，别整个重 sync。
 
 基础 checkpoint 与 Hugging Face 运行时资产（`tts/irodori-v5/checkpoints/v5-Small/` 按上游 README 来自 Hugging Face [`Aratako/Irodori-TTS-v5-Small`](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)，本机 `.cache` 元信息记录其 HF 提交为 `041d283300abd513046421c706165700e0b2c1dd`）：
 
@@ -111,7 +103,7 @@ uv sync --frozen --extra cu128 --no-install-package silentcipher
 | `tts/irodori-v5/checkpoints/v5-Small/tokenizer/tokenizer.json` | 底模分词器词表 | 6,721,090 | `49db3a9c8fd42d33e573900414a3533867ba50119853cea8efeca9c451b2d785` |
 | `tts/irodori-v5/checkpoints/v5-Small/README.md` | 模型卡片 | 24,314 | `f1eda1c73812d5116e28f0fc3d8ef7a52a64c9d6d931cb8a3919e8b74dbd69d4` |
 | Hugging Face 缓存（`Aratako/Semantic-DACVAE-Japanese-32dim`） | `weights.pth`（DACVAE 编解码器，必需；`irodori_tts/codec.py` 首次运行自动缓存） | 429,620,065 | — |
-| Hugging Face 缓存（`sony/silentcipher`） | 隐形水印模型（**本项目不用**：v5 不装 silentcipher，见上「不加水印」；只有旧 v4.1 装了该包且未设 `IRODORI_WATERMARK=0` 时才会下载缓存） | — | — |
+| Hugging Face 缓存（`sony/silentcipher`） | 隐形水印模型（**本项目不用**：v5 不装 silentcipher，见上「不加水印」） | — | — |
 
 可用 `hf download Aratako/Irodori-TTS-v5-Small --local-dir D:\AI\Wife\tts\irodori-v5\checkpoints\v5-Small` 拉取底模与分词器并核对上表 SHA256。
 
@@ -138,7 +130,7 @@ Expand-Archive -Path D:\AI\Wife\.local\downloads\weights-v5\albion-v5-weights-20
 > 1. **底模必须有**：`tts/irodori-v5/checkpoints/v5-Small/model.safetensors`（与 `tokenizer/` 及 HF `Semantic-DACVAE-Japanese-32dim`）缺失时，9889 启动预热（`irodori_serve.py:330` → `engine_v5.py:263-285`）会直接报错退出，端口不会开始监听。
 > 2. **只缺上述两份私有自训权重（`LoRA@100` / `embed@1250`）不会报错**：`engine_v5.resolve_assets()`（`tts/irodori/engine_v5.py:118-134`）每次为 `albion` 合成时都会检查文件/目录是否存在——`embed` 不存在则向日志打警告并**退回 `tts/ref_audio/albion/` 里的参考 WAV**（通过 `ref_wavs` 走零训练参考音声音克隆）；`lora` 不存在则打警告并**不挂 LoRA**、直接用 `v5-Small` 底模推理。
 > 3. **连 `tts/ref_audio/albion/` 也没有 WAV 时**：`assets` 中 `embed=None`、`lora=None`、`refs=[]`，`request_kwargs()`（`engine_v5.py:143-170`）不传 `ref_embed`/`ref_wavs`/`lora_adapter`，底层 `InferenceRuntime` 仍不会报错，会使用全零占位说话人张量按 `style_caption` 与文本合成（无固定音色）。
-> 4. 另：目前 `irodori_serve.py` 启动打印（`:318-320`）与 `/health`（`:249-255`）读的仍是旧 `ship_assets()`（查 `tts/irodori/outputs/`），是否命中 v5 自训权重以 `logs/irodori.log` 里的 `[irodori/v5]` 日志为准。
+> 4. `GET http://127.0.0.1:9889/health` 与启动日志直接调 `engine_v5.Engine.ship_status()`，如实返回每条船实际挂载的 `lora_path`、`embed_path`、`lora_loaded`、`model_loaded` 与兜底 `refs` 数量。
 
 `config/local.env` 中与 v5 相关的配置项（均无密钥；除前两行开关外，其余不写即用代码默认定稿值）：
 
@@ -160,7 +152,7 @@ ALBION_VOICE_TAGS=1
 # ALBION_JA_SEG_MAX=
 ```
 
-- **切换与切回**：默认就是 `ALBION_TTS_ENGINE=v5`、`ALBION_VOICE_TAGS=1`；如需临时切到 Denia 设为 `gsv`，或显式写 `ALBION_TTS_ENGINE=v4` 回退旧 v4.1（并把 `ALBION_VOICE_TAGS` 改为 `0` 或注释，待 v4.1 下线后移除）。改完后先停掉现有 9889 / 9881 / 9885 进程（及可能停在 `pause` 的外层 `cmd`），再按 `AGENTS.md` 规定的 WMI 无窗口方式重启这三项（禁止 `start /min` 或裸 `cmd`）：
+- **切换引擎**：默认就是 `ALBION_TTS_ENGINE=v5`、`ALBION_VOICE_TAGS=1`；如需切到 Denia 中文后端设为 `gsv`（已下线的 `v4` 也会按 `v5` 处理）。改完后先停掉现有 9889 / 9881 / 9885 进程（及可能停在 `pause` 的外层 `cmd`），再按 `AGENTS.md` 规定的 WMI 无窗口方式重启这三项（禁止 `start /min` 或裸 `cmd`）：
 
 ```powershell
 foreach ($item in @(

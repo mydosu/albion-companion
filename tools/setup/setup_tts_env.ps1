@@ -5,15 +5,13 @@
       2) tts/irodori-v5/.venv Irodori v5 backend venv (Python 3.12 + CUDA) for :9889 backend
 
 .DESCRIPTION
-    Replaces the legacy v4.1 (tts/irodori/.venv) default setup.
     Steps:
       - uv sync --directory tts/stream --frozen
       - Clone Aratako/Irodori-TTS @ 7b511d3... into tts/irodori-v5 if missing, then:
         uv sync --frozen --extra cu128 --python 3.12 --no-install-package silentcipher (inside tts/irodori-v5)
       The lockfile lists silentcipher for silent audio watermarking; this project does not
       watermark (local/private use only), so the v5 sync always skips that package
-      (irodori_tts/watermark.py treats it as optional). The v4.1 fallback branch is muted with
-      IRODORI_WATERMARK=0 in config/local.env.
+      (irodori_tts/watermark.py treats it as optional).
 
     Preflight:
       - uv must be on PATH;
@@ -23,7 +21,7 @@
         reference 50-series deployment, so confirm CUDA wheel compatibility first.
 
     This script only creates/updates environments. It never starts, restarts, or
-    stops any service, and does not download model weights or touch v4.1.
+    stops any service, and does not download model weights.
 
 .PARAMETER V5Dir
     Default: $env:ALBION_IRODORI_V5 if set, else <repo>/tts/irodori-v5.

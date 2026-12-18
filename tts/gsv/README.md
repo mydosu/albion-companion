@@ -92,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\Wife\launch\silent_run
 一键启动要不要拉它，由 `config/local.env` 的 **`ALBION_TTS_ENGINE`** 决定（和 Irodori 二选一）：
 
 ```ini
-# v5（默认，空值/irodori/未知值均按 v5）= :9889 Irodori 五船；gsv = :9880 Denia（显式 v4 为旧 v4.1 回退）
+# v5（默认，空值/irodori/未知值均按 v5）= :9889 Irodori 五船；gsv = :9880 Denia
 ALBION_TTS_ENGINE=gsv
 ```
 

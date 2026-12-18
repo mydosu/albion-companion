@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify or restore the private weights-v1 release using the checked-in asset manifest.
+"""Verify local external assets (and optional release weights) using config/rebuild/assets.json.
 
 Default is read-only validation. --download downloads to ignored .local/downloads;
 --install copies missing verified weights/configs, refusing to replace different files.
@@ -27,7 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true')
     parser.add_argument('--install', action='store_true')
-    parser.add_argument('--cache', type=pathlib.Path, default=ROOT / '.local/downloads/weights-v1')
+    parser.add_argument('--cache', type=pathlib.Path, default=ROOT / '.local/downloads/weights-v5')
     args = parser.parse_args()
     manifest = json.loads((ROOT / 'config/rebuild/assets.json').read_text(encoding='utf-8'))
     if args.download:

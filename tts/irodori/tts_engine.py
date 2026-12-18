@@ -1,23 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Irodori 语音引擎版本开关（2026-12-18）：v5（默认）或显式 v4（v4.1 回退）。
+"""Irodori 语音引擎选择（2026-12-18 v4.1 下线后只剩 v5；gsv 归 :9880）。
 
 一个环境变量 `ALBION_TTS_ENGINE`，三种服务（9889 后端 / 9881 桥 / 9885 网关）读同一份
-`config/local.env`，所以改一处三边就一起切：
+`config/local.env`：
 
-    v5（默认，含空值 / irodori / 未知值）= Irodori v5（9889 用 v5 的 venv 跑同一份程序，只换合成腿）
-    v4                                  = Irodori v4.1（仅显式写 v4 时走旧回退分支）
+    v5（默认，含空值 / irodori / 未知值）= Irodori v5（9889 用 v5 的 venv 跑同一份程序）
     gsv                                 = Denia 中文后端（:9880）；9889 进程不认，按 v5 跑并打一行日志
 
-其余（拼错、别的词）一律按 v5，由调用方打一行日志（库函数本身不打印，测试才好测）。
+`v4` 分支已下线移除：写 `v4` 与其它不认识的值一样按 `v5` 跑，并由调用方打一行提示（不报错）。
 这里只做「读环境 → 名字」，不 import 任何模型代码、不读权重。
 """
 import os
 
 ENGINE_ENV = "ALBION_TTS_ENGINE"
-# 认得的原始值 → 归一化后的引擎名
-_ALIASES = {"": "v5", "irodori": "v5", "v5": "v5", "v4": "v4"}
+# 认得的原始值 → 归一化后的引擎名（v4 已下线，不再列入 KNOWN）
+_ALIASES = {"": "v5", "irodori": "v5", "v5": "v5"}
 # 在这个模块的语义里算「合法的写法」（gsv 属于另一个后端，不在这里）
-KNOWN = ("", "irodori", "v5", "v4")
+KNOWN = ("", "irodori", "v5")
 
 
 def engine_raw(environ=None):
@@ -27,10 +26,10 @@ def engine_raw(environ=None):
 
 
 def engine_name(environ=None):
-    """`"v5"` 或 `"v4"`；不认识的值（含 gsv）按 v5。"""
+    """固定返回 `"v5"`（v4 已下线；gsv 由网关和启动器分流）。"""
     return _ALIASES.get(engine_raw(environ), "v5")
 
 
 def engine_known(environ=None):
-    """这个值是不是本模块认得的写法（不认识时调用方要打一行日志再按 v5 走）。"""
+    """这个值是不是本模块认得的写法（不认识或已下线的 v4 时调用方要打一行提示再按 v5 走）。"""
     return engine_raw(environ) in KNOWN

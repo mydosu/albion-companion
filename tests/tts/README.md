@@ -97,7 +97,7 @@
 
 真实探针 `probes/verify_tts_live.py` 需要 httpx、websockets、可用的翻译桥和真实 GPU 后端。
 使用固定非私密材料；会发真实翻译/合成请求，结果必须写到主树 `tests/output/tts-leftovers/`。
-旧 v4 用 `--legacy`（旧 /tts）；候选用生命周期 v2，不自动兼容旧接口。
+需要连接生命周期 v2 接口的服务探针，请使用 `--legacy` 外的 v2 路径检查。
 示例：`python -B tests/tts/probes/verify_tts_live.py --out tests/output/tts-leftovers/live`。
 每个 WAV 独立校验、保存，WS 按 1 倍音频秒数模拟 ack；这只能证明传输，不能证明壳或扬声器出声、人工音质与语义。
 JSON 中的人工项保留 UNVERIFIED/REQUIRES_REVIEW，须另附真实壳、播放时钟、loopback 及人工听审记录。

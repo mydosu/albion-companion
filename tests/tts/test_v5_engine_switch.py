@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""v5 引擎开关接进 9889（2026-12-18 默认切到 v5）：v5 为默认，显式 v4 才走旧 v4.1 分支。
+"""Irodori v5 引擎行为与下线后参数口径（2026-12-18 v4.1 已下线，只剩 v5 / gsv）。
 
 锁这几件事（不联网、不用 GPU；合成腿/v5 运行时都是替身或纯函数）：
-  * `ALBION_TTS_ENGINE`：默认（含空值 / irodori / 非法值）走 v5、显式 `v4` 才走 v4.1、非法值能看出「不合法」；
-  * v4.1 单元字段：`ALBION_VOICE_TAGS` 关着时整条链路字段集与改动前逐字节相同（没有
-    `text_tagged`）；开着时桥写 `text_tagged`，9885 原样透传给 9889，v4.1 引擎忽略它；
+  * `ALBION_TTS_ENGINE`：默认（含空值 / irodori / v4 / 非法值）都走 v5，填 v4 或非法值能看出
+    `engine_known() == False`（调用方据此打一行提示再按 v5 跑）；
+  * `ALBION_VOICE_TAGS` 关着时单元无 `text_tagged`；开着时桥写 `text_tagged`，9885 透传给 9889；
   * v5 合成腿：文本优先 `text_tagged`、日文 caption 当 Style caption、四个 cfg/步数/时长倍率
     可配且默认就是阿尔比恩那套；别的船用参考音、不挂 LoRA；
   * v5 的分段男声漂移：≥0.3s 静音切段，每段 ≥0.5s 且有声比例 ≥0.15 的 F0 中位 <260Hz 算漂移；
-  * 段尾残声（两个引擎都生效）：末尾还在响 + 那截 <0.3s + 前面 ≥0.4s 静音才裁；正常句尾、
-    长的轻叹气、低于 -40dBFS 的叹气、连续的话都不裁；
-  * 桥的切段上限随引擎变：v4.1=60、v5=120，`ALBION_JA_SEG_MAX` 可覆盖。
+  * 段尾残声：末尾还在响 + 那截 <0.3s + 前面 ≥0.4s 静音才裁；正常句尾、长的轻叹气、
+    低于 -40dBFS 的叹气、连续的话都不裁；
+  * 桥的切段上限固定默认 120，`ALBION_JA_SEG_MAX` 可覆盖。
 """
 import asyncio
 import json
@@ -70,16 +70,11 @@ class EngineSwitchTest(unittest.TestCase):
             self.assertEqual(TE.engine_name({"ALBION_TTS_ENGINE": raw}), "v5", raw)
             self.assertTrue(TE.engine_known({"ALBION_TTS_ENGINE": raw}), raw)
 
-    def test_explicit_v4_selects_v4(self):
-        for raw in ("v4", " V4 "):
-            self.assertEqual(TE.engine_name({"ALBION_TTS_ENGINE": raw}), "v4", raw)
-            self.assertTrue(TE.engine_known({"ALBION_TTS_ENGINE": raw}), raw)
-
-    def test_illegal_values_fall_back_to_v5_and_are_reported(self):
-        for raw in ("v6", "nope", "gsv", "irodori-v5"):
+    def test_retired_v4_and_illegal_values_fall_back_to_v5_and_are_reported(self):
+        for raw in ("v4", " V4 ", "v6", "nope", "gsv", "irodori-v5"):
             env = {"ALBION_TTS_ENGINE": raw}
             self.assertEqual(TE.engine_name(env), "v5", raw)
-            self.assertFalse(TE.engine_known(env), "非法值要能被调用方看出来并打日志：%r" % raw)
+            self.assertFalse(TE.engine_known(env), "已下线/非法值要能被调用方看出来并打提示：%r" % raw)
 
 
 class EngineV5ConfigTest(unittest.TestCase):
@@ -307,35 +302,26 @@ class TextTaggedChainTest(unittest.TestCase):
                                           "emotion": emo}])[0]
         self.assertNotIn("text_tagged", seg)
 
-    def test_v5_strips_emoji_and_never_appends_while_v41_still_appends(self):
-        # 类似 I03：v4.1 会给她自己犯困的句子补 🥱，且译文自带不受控 emoji 😊
-        # （74b 起「看累了/見疲れたら」这类劝对方休息的不再配 🥱，例句换成她自己犯困）
+    def test_v5_strips_emoji_and_never_appends(self):
         zh = "好困啊……我先稍微休息一下吧……"
         ja = "眠くて……少し休みますね……😊"
         emo = {"arousal": 0.3, "intensity": 0.3, "valence": 0.1, "phonation": "soft",
                "voice_tags": [{"tag": "[gentle, breathy]", "pos": 0, "kind": "tone"}]}
 
-        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v5", "ALBION_VOICE_TAGS": "1",
-                                          "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}):
-            svc5 = B2.PrepareService(None)
-            req5 = B2.PrepareRequest("s_v5", 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
-            seg5 = dict(svc5._ready(req5, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
-        self.assertEqual(seg5["text"], "眠くて……少し休みますね……")
-        self.assertNotIn("🥱", seg5["text"])
-        self.assertNotIn("😊", seg5["text"])
-        self.assertIn("text_tagged", seg5)
-        self.assertNotIn("🥱", seg5["text_tagged"])
-        self.assertNotIn("😊", seg5["text_tagged"])
+        for engine_val in ("v5", "v4"):
+            with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": engine_val, "ALBION_VOICE_TAGS": "1",
+                                              "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}):
+                svc = B2.PrepareService(None)
+                req = B2.PrepareRequest("s_" + engine_val, 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
+                seg = dict(svc._ready(req, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
+            self.assertEqual(seg["text"], "眠くて……少し休みますね……")
+            self.assertNotIn("🥱", seg["text"])
+            self.assertNotIn("😊", seg["text"])
+            self.assertIn("text_tagged", seg)
+            self.assertNotIn("🥱", seg["text_tagged"])
+            self.assertNotIn("😊", seg["text_tagged"])
 
-        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v4", "ALBION_VOICE_TAGS": "0",
-                                          "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}):
-            svc4 = B2.PrepareService(None)
-            req4 = B2.PrepareRequest("s_v4", 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
-            seg4 = dict(svc4._ready(req4, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
-        self.assertTrue(seg4["text"].endswith("🥱"), seg4["text"])
-        self.assertNotIn("😊", seg4["text"])
-
-    def test_v41_unit_fields_are_byte_identical_without_tags(self):
+    def test_unit_fields_without_tags(self):
         seg = self._prepare(False)[0]
         cap, cfg = SP.FAMILIES["neutral"]
         unit_body = {"unit_id": "u1:0", "sub_index": 0, "text": seg["text"],
@@ -492,21 +478,17 @@ class StreamEngineConfigTest(unittest.TestCase):
 
 
 class SegMaxTest(unittest.TestCase):
-    def test_default_v4_is_60_v5_is_120(self):
-        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v4"}, clear=False):
-            os.environ.pop("ALBION_JA_SEG_MAX", None)
-            self.assertEqual(B2.ja_seg_max(), 60)
-        for val in ("v5", "irodori", ""):
+    def test_default_is_120_including_retired_v4(self):
+        for val in ("v5", "irodori", "", "v4"):
             with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": val}, clear=False):
                 os.environ.pop("ALBION_JA_SEG_MAX", None)
                 self.assertEqual(B2.ja_seg_max(), 120, val)
 
-    def test_env_override_wins_for_both_engines(self):
-        for engine in ("v4", "v5"):
-            env = {"ALBION_TTS_ENGINE": engine, "ALBION_JA_SEG_MAX": "80"}
-            self.assertEqual(B2.ja_seg_max(env), 80, engine)
+    def test_env_override_wins(self):
+        env = {"ALBION_TTS_ENGINE": "v5", "ALBION_JA_SEG_MAX": "80"}
+        self.assertEqual(B2.ja_seg_max(env), 80)
         self.assertEqual(B2.ja_seg_max({"ALBION_TTS_ENGINE": "v5", "ALBION_JA_SEG_MAX": "x"}),
-                         120, "非法覆盖值按引擎默认")
+                         120, "非法覆盖值按默认 120")
 
     def test_120_limit_keeps_100_chars_in_one_piece(self):
         text = "あ" * 50 + "。" + "い" * 50 + "。"
