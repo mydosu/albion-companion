@@ -308,9 +308,10 @@ class TextTaggedChainTest(unittest.TestCase):
         self.assertNotIn("text_tagged", seg)
 
     def test_v5_strips_emoji_and_never_appends_while_v41_still_appends(self):
-        # 类似 I03 含「看累了/見疲れたら」会触发 🥱，且译文自带不受控 emoji 😊
-        zh = "您要是看累了……就稍微休息一下吧……"
-        ja = "もし見疲れたら……少し休んでくださいね……😊"
+        # 类似 I03：v4.1 会给她自己犯困的句子补 🥱，且译文自带不受控 emoji 😊
+        # （74b 起「看累了/見疲れたら」这类劝对方休息的不再配 🥱，例句换成她自己犯困）
+        zh = "好困啊……我先稍微休息一下吧……"
+        ja = "眠くて……少し休みますね……😊"
         emo = {"arousal": 0.3, "intensity": 0.3, "valence": 0.1, "phonation": "soft",
                "voice_tags": [{"tag": "[gentle, breathy]", "pos": 0, "kind": "tone"}]}
 
@@ -319,7 +320,7 @@ class TextTaggedChainTest(unittest.TestCase):
             svc5 = B2.PrepareService(None)
             req5 = B2.PrepareRequest("s_v5", 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
             seg5 = dict(svc5._ready(req5, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
-        self.assertEqual(seg5["text"], "もし見疲れたら……少し休んでくださいね……")
+        self.assertEqual(seg5["text"], "眠くて……少し休みますね……")
         self.assertNotIn("🥱", seg5["text"])
         self.assertNotIn("😊", seg5["text"])
         self.assertIn("text_tagged", seg5)
