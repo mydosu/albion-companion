@@ -39,7 +39,7 @@ class SplitAndWhitelistTest(unittest.TestCase):
     def test_drops_non_whitelist_tags_completely(self):
         ja = (
             "[angry, irritated]もう！[Calm, composed]大丈夫です。"
-            "<emphasis>本当に</emphasis><slow>ゆっくり</slow>[soft breathy giggle]ふふっ。"
+            "<emphasis>本当に</emphasis><forceful>ゆっくり</forceful>[soft breathy giggle]ふふっ。"
         )
         plain, tags = VT.split(ja)
         self.assertEqual(plain, "もう！大丈夫です。本当にゆっくりふふっ。")
@@ -47,9 +47,12 @@ class SplitAndWhitelistTest(unittest.TestCase):
         self.assertNotIn("<", plain)
         self.assertEqual(tags, [{"tag": "[soft breathy giggle]", "pos": 14, "kind": "sound"}])
 
-    def test_tone_whitelist_size_between_eight_and_ten(self):
+    def test_tone_whitelist_size_and_range_tags(self):
         self.assertGreaterEqual(len(VT.TONE_TAGS), 8)
-        self.assertLessEqual(len(VT.TONE_TAGS), 10)
+        self.assertLessEqual(len(VT.TONE_TAGS), 20)
+        self.assertIn(("<whisper>", "</whisper>"), VT.RANGE_TAGS)
+        self.assertIn(("<soft>", "</soft>"), VT.RANGE_TAGS)
+        self.assertIn(("<slow>", "</slow>"), VT.RANGE_TAGS)
 
     def test_preserves_fullwidth_and_paren_asides(self):
         ja = "（小声）[calm, composed]内緒ですよ。【旁白】(note)はい。"
@@ -140,10 +143,101 @@ class JoinAndCapTest(unittest.TestCase):
         capped = VT.cap_tags(tags)
         self.assertEqual(len(capped), 3)
         self.assertEqual([t["tag"] for t in capped], ["[calm, composed]", "<whisper>", "[cheerful, excited]"])
-        joined = VT.join("あいうえおかきくけこ", capped)
+        # 20 字 ≈ 5.58s（5-10s 档，上限 3），确保 <whisper> 对不会被裁掉
+        text_20 = "あいうえおかきくけこさしすせそたちつてと"
+        joined = VT.join(text_20, capped)
         self.assertIn("<whisper>", joined)
         self.assertIn("</whisper>", joined)
-        self.assertEqual(VT.strip_tags(joined), "あいうえおかきくけこ")
+        self.assertEqual(VT.strip_tags(joined), text_20)
+
+    def test_duration_cap_tiers_and_boundaries(self):
+        # 实测语速 3.585 字/秒：
+        # <5s: <=17 字 → 2；5-10s: 18..35 字 → 3；10-15s: 36..53 字 → 4；>15s: >=54 字 → 5
+        self.assertEqual(VT.tag_limit_for_text("あ" * 17), 2)
+        self.assertEqual(VT.tag_limit_for_text("あ" * 18), 3)
+        self.assertEqual(VT.tag_limit_for_text("あ" * 35), 3)
+        self.assertEqual(VT.tag_limit_for_text("あ" * 36), 4)
+        self.assertEqual(VT.tag_limit_for_text("あ" * 53), 4)
+        self.assertEqual(VT.tag_limit_for_text("あ" * 54), 5)
+
+        five_tags = [
+            {"tag": "[calm, composed]", "pos": 0, "kind": "tone"},
+            {"tag": "[shaky inhale]", "pos": 4, "kind": "sound"},
+            {"tag": "[strained, hesitant]", "pos": 4, "kind": "tone"},
+            {"tag": "[sniffle]", "pos": 10, "kind": "sound"},
+            {"tag": "[tearful, trembling]", "pos": 10, "kind": "tone"},
+            {"tag": "[soft sigh]", "pos": 15, "kind": "sound"},
+        ]
+        for n_chars, expected_cap in ((17, 2), (18, 3), (35, 3), (36, 4), (53, 4), (54, 5)):
+            text = "あ" * n_chars + "……！？"  # 标点不计入朗读字数
+            self.assertEqual(len(VT.cap_tags(five_tags, text=text)), expected_cap)
+            joined = VT.join(text, five_tags)
+            plain, split_back = VT.split(joined)
+            self.assertEqual(plain, text)
+            self.assertEqual(len(split_back), expected_cap)
+            with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
+                out = B._split_ja_segments([{"sub_index": 0, "text": text, "emotion": {"voice_tags": five_tags}}])
+            self.assertEqual(len(out), 1)
+            _, seg_tags = VT.split(out[0]["text_tagged"])
+            self.assertEqual(len(seg_tags), expected_cap)
+
+    def test_graded_transition_split_rejoin_and_strip_equals_plain(self):
+        samples = [
+            # >15s（61 字）：3 步语气 + 2 处转折声音 = 5 个标签全保留
+            (
+                "[calm, composed]指揮官、出張の着替えと手帳は鞄に入れました。"
+                "[shaky inhale][strained, hesitant]数日だけですし、私ひとりでも平気です……"
+                "[sniffle][tearful, trembling]すみません、明日会えないと思ったら、涙が止まらなくて……。"
+            ),
+            # >15s（57 字）：非哭腔 3 步渐变 + 2 处转折声音 = 5 个标签全保留
+            (
+                "[cheerful, excited]今日の焼き菓子、本当に自信作なんですよ！早く食べてくださいね。"
+                "[quick gasp][flustered, hesitant]えっ、そんなにじっと見られたら……"
+                "[soft breathy exhale][shy, hesitant]なんだか、急に恥ずかしくなってきました。"
+            ),
+            # 10-15s（40 字）：<soft> + tone + sound + <slow> = 4 个标签全保留且嵌套闭合正确
+            (
+                "<soft>[sleepy, breathy]もうこんなに遅い時間ですね、指揮官……"
+                "[soft inhalation]<slow>無理をなさらず、そろそろ目を閉じましょうか。</slow></soft>"
+            ),
+        ]
+        for ja in samples:
+            plain, tags = VT.split(ja)
+            rejoined = VT.join(plain, tags)
+            self.assertEqual(rejoined, ja)
+            self.assertEqual(VT.strip_tags(rejoined), plain)
+            with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
+                out = B._split_ja_segments(
+                    [{"sub_index": 0, "text": plain, "emotion": {"voice_tags": tags}}],
+                    limit=B.JA_SEG_MAX_V5,
+                )
+            self.assertEqual(len(out), 1)
+            self.assertEqual(out[0]["text_tagged"], ja)
+            self.assertEqual(VT.strip_tags(out[0]["text_tagged"]), out[0]["text"])
+
+    def test_graded_transition_carries_latest_tone_across_long_split(self):
+        p1 = "あ" * 35 + "。"
+        p2 = "い" * 35 + "。"
+        tags = [
+            {"tag": "[calm, composed]", "pos": 0, "kind": "tone"},
+            {"tag": "[shaky inhale]", "pos": 15, "kind": "sound"},
+            {"tag": "[strained, hesitant]", "pos": 15, "kind": "tone"},
+            {"tag": "[sniffle]", "pos": 50, "kind": "sound"},
+            {"tag": "[tearful, trembling]", "pos": 50, "kind": "tone"},
+        ]
+        with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}):
+            out = B._split_ja_segments([{"sub_index": 0, "text": p1 + p2, "emotion": {"voice_tags": tags}}], limit=40)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(
+            out[0]["text_tagged"],
+            "[calm, composed]" + "あ" * 15 + "[shaky inhale][strained, hesitant]" + "あ" * 20 + "。",
+        )
+        self.assertEqual(
+            out[1]["text_tagged"],
+            "[strained, hesitant]" + "い" * 15 + "[sniffle][tearful, trembling]" + "い" * 20 + "。",
+        )
+        for seg in out:
+            self.assertEqual(VT.strip_tags(seg["text_tagged"]), seg["text"])
 
 
 class SegmentSplitTagsTest(unittest.TestCase):
@@ -428,15 +522,17 @@ class SoundFallbackTest(unittest.TestCase):
         # 耳语不做兜底
         self.assertEqual(VT.apply_sound_fallback("こっそり話しましょう。", []), [])
 
-    def test_respects_max_three_cap_with_tone_priority(self):
+    def test_respects_duration_cap_with_tone_priority(self):
         tags = [
             {"tag": "[calm, composed]", "pos": 0, "kind": "tone"},
             {"tag": "[wistful, breathy]", "pos": 2, "kind": "tone"},
             {"tag": "[cheerful, excited]", "pos": 4, "kind": "tone"},
         ]
-        fallback_tags = VT.apply_sound_fallback("はぁ、大変ですね。", tags)
+        # 18 字 ≈ 5.02s（5-10s 档，上限 3）：3 个 tone 保留，兜底的 sound 被裁掉
+        text_18 = "はぁ、今日は本当に大変なお仕事でしたね。"
+        fallback_tags = VT.apply_sound_fallback(text_18, tags)
         self.assertEqual(len(fallback_tags), 4)
-        joined = VT.join("はぁ、大変ですね。", fallback_tags)
+        joined = VT.join(text_18, fallback_tags)
         _, final_tags = VT.split(joined)
         self.assertEqual(len(final_tags), 3)
         self.assertTrue(all(t["kind"] == "tone" for t in final_tags))

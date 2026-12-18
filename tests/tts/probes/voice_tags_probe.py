@@ -20,7 +20,7 @@ import time
 WORKTREE_ROOT = pathlib.Path(__file__).resolve().parents[3]
 MAIN_REPO_ROOT = pathlib.Path(r"D:\AI\Wife")
 DEFAULT_CASES = WORKTREE_ROOT / "tests" / "tts" / "data" / "voice_tags_cases.json"
-DEFAULT_OUT_DIR = MAIN_REPO_ROOT / "tests" / "output" / "voice-tags-20261216" / "round2"
+DEFAULT_OUT_DIR = WORKTREE_ROOT / "tests" / "output" / "voice-tags-20261217" / "round2"
 
 
 def _load_env_file(path: pathlib.Path) -> None:
@@ -209,11 +209,13 @@ def run_round2(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathli
     comp_ok_cnt = sum(1 for r in runs if r["complete_ok"])
     strip_ok_cnt = sum(1 for r in runs if r["strip_ok"])
     times = [r["elapsed_s"] for r in runs]
+    plain_times = [r["elapsed_s"] for r in plain_runs]
+    emo_times = [r["elapsed_s"] for r in emo_runs]
     all_dropped = [(r["round"], r["id"], tok) for r in runs for tok in r["dropped_tags"]]
 
     passed_all = (
-        plain_mistag <= 1
-        and emo_ok >= 32
+        plain_mistag == 0
+        and emo_ok >= 39
         and new_emo_ok >= 12
         and false_cry_cnt == 0
         and json_ok_cnt == len(runs)
@@ -235,6 +237,8 @@ def run_round2(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathli
         "new_emo_total": len(new_emo_runs),
         "false_cry": false_cry_cnt,
         "median_s": round(statistics.median(times), 3),
+        "plain_median_s": round(statistics.median(plain_times), 3) if plain_times else None,
+        "emo_median_s": round(statistics.median(emo_times), 3) if emo_times else None,
         "max_s": round(max(times), 3),
         "dropped_tags": all_dropped,
         "passed_all": passed_all,
@@ -258,15 +262,18 @@ def run_round2(cases_path: pathlib.Path, out_dir: pathlib.Path, env_file: pathli
         "",
         "| 验收项 | 指标 | 验收线 | 达标 |",
         "|---|---|---|---|",
-        f"| 平常句误加 | {plain_mistag}/{len(plain_runs)} | ≤ 1 | {'✅' if plain_mistag <= 1 else '❌'} |",
-        f"| 有情绪句加对 | {emo_ok}/{len(emo_runs)} | ≥ 32 | {'✅' if emo_ok >= 32 else '❌'} |",
+        f"| 平常句误加 | {plain_mistag}/{len(plain_runs)} | 0 | {'✅' if plain_mistag == 0 else '❌'} |",
+        f"| 有情绪句加对 | {emo_ok}/{len(emo_runs)} | ≥ 39 | {'✅' if emo_ok >= 39 else '❌'} |",
         f"| 新题情绪句加对 | {new_emo_ok}/{len(new_emo_runs)} | ≥ 12 | {'✅' if new_emo_ok >= 12 else '❌'} |",
         f"| 无哭内容标哭腔 | {false_cry_cnt} | 0 | {'✅' if false_cry_cnt == 0 else '❌'} |",
         f"| JSON 解析 | {json_ok_cnt}/{len(runs)} | 全过 | {'✅' if json_ok_cnt == len(runs) else '❌'} |",
         f"| `_complete` | {comp_ok_cnt}/{len(runs)} | 全过 | {'✅' if comp_ok_cnt == len(runs) else '❌'} |",
         f"| 剥标签逐字相等 | {strip_ok_cnt}/{len(runs)} | 全过 | {'✅' if strip_ok_cnt == len(runs) else '❌'} |",
         "",
-        f"- 耗时中位数 / 最大值：{summary['median_s']:.2f}s / {summary['max_s']:.2f}s",
+        (
+            f"- 耗时中位数 / 平常 / 情绪 / 最大值：{summary['median_s']:.2f}s / "
+            f"{(summary['plain_median_s'] or 0):.2f}s / {(summary['emo_median_s'] or 0):.2f}s / {summary['max_s']:.2f}s"
+        ),
         f"- 被丢弃的非法标签（共 {len(all_dropped)} 个）：" + (
             "、".join(f"R{r}#{i}:{tok}" for r, i, tok in all_dropped) if all_dropped else "无"
         ),

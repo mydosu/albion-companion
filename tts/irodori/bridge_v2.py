@@ -663,7 +663,7 @@ def _split_ja_segments(segs, limit=None):
             return child
 
         if _ja_spoken_len(text) <= limit:
-            out.append(_make_child(text, voice_tags.cap_tags(vtags) if vtags else None))
+            out.append(_make_child(text, voice_tags.cap_tags(vtags, text=text) if vtags else None))
             continue
         pieces = _ja_merge_short(_ja_split_text(text, limit))
         piece_tags = voice_tags.split_for_pieces(pieces, vtags) if vtags else [None] * len(pieces)

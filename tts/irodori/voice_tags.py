@@ -7,16 +7,22 @@
     记录，标点、空白、emoji 不计数，避免后续改标点/删 emoji/长段切分后下标漂移；
   * `join` 按说话字数插回时把标签放在所管字之前，跳过前句结尾标点与空白，不插进前句句号前；
   * `apply_sound_fallback` 为句首/标点后的笑声、叹气补上白名单声音标签（反问、连喘不补）；
-  * 每段最多 3 个标签（语气优先、靠前优先，`<whisper>` 一对算 1 个）。
+  * 每段标签上限按预计时长（念得出的字数 ÷ `SPEECH_CHARS_PER_SEC`）：
+    `< 5s` 2 个、`5–10s` 3 个、`10–15s` 4 个、`> 15s` 5 个（未传文本时 `cap_tags` 兜底用 3）；
+    语气优先、靠前优先，范围标签（`<whisper>` / `<soft>` / `<slow>`）一对算 1 个。
 """
 import os
 import re
 
 VOICE_TAGS_ENV = "ALBION_VOICE_TAGS"
 MAX_TAGS_PER_SEGMENT = 3
+# 实测语速（朗读字/秒）：取自 D:\AI\Wife\tests\output\tts-v5-tune-20261217\render.jsonl 中
+# combo == "B0" 全部 84 条样音（14 句 × 6 种子）与 v5_tune_lines.json 的 ja_plain 对算的
+# 各句字速中位数（3.5852 字/秒）。
+SPEECH_CHARS_PER_SEC = 3.585
 
 # 白名单：只能在此处增减，提示词列表、示例与校验共用。
-# 语气措辞均来自 irodori-tts/references/tags.md，优先选用 albion_v5_labels.json 中出现过的标注。
+# 语气与声音词均按 D:\AI\Wife\tts\irodori-v5\docs\tags.csv 一级词（tier=1）选用。
 TONE_TAGS = (
     "[calm, composed]",
     "[cheerful, excited]",
@@ -28,14 +34,28 @@ TONE_TAGS = (
     "[pouting, sulky]",
     "[playful, teasing]",
     "[sleepy, breathy]",
+    "[strained, hesitant]",
+    "[flustered, hesitant]",
+    "[surprised, breathy]",
+    "[exasperated, scolding]",
+    "[gentle, earnest]",
+    "[relaxed, warm]",
+    "[tender, breathy]",
 )
 SOUND_TAGS = (
     "[soft inhalation]",
     "[soft sigh]",
     "[soft breathy giggle]",
+    "[shaky inhale]",
+    "[sniffle]",
+    "[sharp gasp]",
+    "[quick gasp]",
+    "[soft breathy exhale]",
 )
 RANGE_TAGS = (
     ("<whisper>", "</whisper>"),
+    ("<soft>", "</soft>"),
+    ("<slow>", "</slow>"),
 )
 
 # 仅匹配半角 [...] 与 <...> 标签；全角括号心声（…）/【…】与半角 (...) 不归本模块管。
@@ -67,18 +87,99 @@ def _pick_tag(preferred: str, pool: tuple) -> str:
     return pool[0] if pool else ""
 
 
+def _has_range(open_tag: str) -> tuple[str, str]:
+    for op, cl in RANGE_TAGS:
+        if op == open_tag:
+            return op, cl
+    return "", ""
+
+
 def prompt_addon() -> str:
     """生成追加在 EMOTION_PROMPT 之后的句内标签说明，所有标签与示例均动态来自当前白名单。"""
     tones = "、".join(TONE_TAGS)
     sounds = "、".join(SOUND_TAGS)
     ranges = "、".join(f"{op}…{cl}" for op, cl in RANGE_TAGS)
 
-    giggle_tag = "[soft breathy giggle]" if "[soft breathy giggle]" in SOUND_TAGS else _pick_tag("", SOUND_TAGS)
-    sigh_tag = "[soft sigh]" if "[soft sigh]" in SOUND_TAGS else _pick_tag("", SOUND_TAGS)
-    wistful_tag = "[wistful, breathy]" if "[wistful, breathy]" in TONE_TAGS else ""
-    tearful_tag = "[tearful, trembling]" if "[tearful, trembling]" in TONE_TAGS else ""
-    calm_tag = "[calm, composed]" if "[calm, composed]" in TONE_TAGS else ""
-    whisper_pair = RANGE_TAGS[0] if RANGE_TAGS else ("", "")
+    tone_set = frozenset(TONE_TAGS)
+    sound_set = frozenset(SOUND_TAGS)
+
+    giggle_tag = "[soft breathy giggle]" if "[soft breathy giggle]" in sound_set else _pick_tag("", SOUND_TAGS)
+    sigh_tag = "[soft sigh]" if "[soft sigh]" in sound_set else _pick_tag("", SOUND_TAGS)
+    inhale_tag = "[soft inhalation]" if "[soft inhalation]" in sound_set else _pick_tag("", SOUND_TAGS)
+    quick_gasp = "[quick gasp]" if "[quick gasp]" in sound_set else _pick_tag("", SOUND_TAGS)
+    sharp_gasp = "[sharp gasp]" if "[sharp gasp]" in sound_set else ""
+    shaky_inhale = "[shaky inhale]" if "[shaky inhale]" in sound_set else ""
+    sniffle_tag = "[sniffle]" if "[sniffle]" in sound_set else ""
+    exhale_tag = "[soft breathy exhale]" if "[soft breathy exhale]" in sound_set else _pick_tag("", SOUND_TAGS)
+
+    calm_tag = "[calm, composed]" if "[calm, composed]" in tone_set else ""
+    cheerful_tag = "[cheerful, excited]" if "[cheerful, excited]" in tone_set else ""
+    tearful_tag = "[tearful, trembling]" if "[tearful, trembling]" in tone_set else ""
+    gentle_tag = "[gentle, breathy]" if "[gentle, breathy]" in tone_set else ""
+    shy_tag = "[shy, hesitant]" if "[shy, hesitant]" in tone_set else ""
+    wistful_tag = "[wistful, breathy]" if "[wistful, breathy]" in tone_set else ""
+    concerned_tag = "[concerned, urgent]" if "[concerned, urgent]" in tone_set else ""
+    sulky_tag = "[pouting, sulky]" if "[pouting, sulky]" in tone_set else ""
+    sleepy_tag = "[sleepy, breathy]" if "[sleepy, breathy]" in tone_set else ""
+    strained_tag = "[strained, hesitant]" if "[strained, hesitant]" in tone_set else ""
+    flustered_tag = "[flustered, hesitant]" if "[flustered, hesitant]" in tone_set else ""
+    surprised_tag = "[surprised, breathy]" if "[surprised, breathy]" in tone_set else ""
+    exasperated_tag = "[exasperated, scolding]" if "[exasperated, scolding]" in tone_set else ""
+    relaxed_tag = "[relaxed, warm]" if "[relaxed, warm]" in tone_set else ""
+
+    whisper_pair = _has_range("<whisper>") or (RANGE_TAGS[0] if RANGE_TAGS else ("", ""))
+    soft_pair = _has_range("<soft>")
+    slow_pair = _has_range("<slow>")
+
+    plain_rule = (
+        "  - 平静陈述、交代日常事情、或普通的日常叮嘱与礼貌关心（如问候、汇报、提醒）："
+        "一个标签都不用写（不要写平静或温柔类标签"
+        + (f"，也不要加 {soft_pair[0]}" if soft_pair[0] else "")
+        + "；只有明确在安抚、心疼或显露明显温柔情绪时才用温柔类标签）。\n"
+    )
+
+    single_hints = []
+    if shy_tag:
+        single_hints.append(f"单纯害羞用 {shy_tag}")
+    if sulky_tag:
+        single_hints.append(f"撒娇闹别扭用 {sulky_tag}")
+    if exasperated_tag:
+        single_hints.append(f"责备数落用 {exasperated_tag}")
+    single_rule = (
+        "  - 整句维持同一种明显情绪（高兴、温柔、害羞、难过、担心、闹别扭、调侃、犯困等）："
+        "只在句首写一个语气标签，不要硬凑渐变"
+        + ("（" + "、".join(single_hints) + "）" if single_hints else "")
+        + "。\n"
+    )
+
+    grad_hints = []
+    if strained_tag and tearful_tag:
+        s1 = f"{shaky_inhale} 配 {strained_tag}" if shaky_inhale else strained_tag
+        s2 = f"{sniffle_tag} 配 {tearful_tag}" if sniffle_tag else tearful_tag
+        grad_hints.append(f"强撑忍住的过渡用 {s1}，快哭时再垫 {s2}")
+    elif strained_tag:
+        grad_hints.append(f"强撑/忍住的过渡用 {strained_tag}")
+    if flustered_tag and shy_tag:
+        g_tok = quick_gasp or sharp_gasp
+        s_f = f"{g_tok} 配 {flustered_tag}" if g_tok else flustered_tag
+        grad_hints.append(f"慌张转害羞可先 {s_f} 再转 {shy_tag}")
+    if surprised_tag and (concerned_tag or cheerful_tag):
+        g_tok = sharp_gasp or quick_gasp
+        s_p = f"{g_tok} 配 {surprised_tag}" if g_tok else surprised_tag
+        grad_hints.append(f"吃惊转折可垫 {s_p}")
+    if relaxed_tag or gentle_tag:
+        ex_tok = exhale_tag or sigh_tag
+        dst = " / ".join(x for x in (relaxed_tag, gentle_tag) if x)
+        s_r = f"{ex_tok} 接 {dst}" if ex_tok else dst
+        grad_hints.append(f"缓和心软可用 {s_r}")
+
+    grad_rule = (
+        "  - 情绪在句中发生明显转变（例如强撑→快哭、开心→害羞、责备/不满→心软、平静→吃惊/担心/惊喜、调侃→认真、自责→放松）："
+        "不要一步跳过！要用 2–3 个一步比一步深的语气标签，并在每个转折处紧挨着新语气前面垫一个呼吸/声音标签"
+        "（写成「起始语气…转折声音+过渡语气…声音+落点语气…」"
+        + ("；" + "；".join(grad_hints) if grad_hints else "")
+        + "）。\n"
+    )
 
     sound_rule = "  - 译文里有「ふふ」「はぁ」「ふぅ」这类笑声、叹气：紧挨在前面写对应的声音标签，拟声词照样保留"
     sound_inline = []
@@ -97,6 +198,17 @@ def prompt_addon() -> str:
             f"  - 说悄悄话、怕吵醒别人、让对方别出声：用 {whisper_pair[0]} 和 {whisper_pair[1]} 包住整句"
             "（如果句里有语气标签，放在里面）。\n"
         )
+    if soft_pair[0] and soft_pair[1]:
+        slow_part = (
+            f"；句尾需要放慢拖长时，可在里面再用 {slow_pair[0]} 和 {slow_pair[1]} 包住那一小段"
+            if slow_pair[0] and slow_pair[1] else ""
+        )
+        whisper_rule += (
+            f"  - 犯困、精疲力竭、深夜温柔轻哄等明显放轻声音的轻声台词："
+            f"用 {soft_pair[0]} 和 {soft_pair[1]} 包住整句（语气标签放在里面{slow_part}）。\n"
+        )
+    elif slow_pair[0] and slow_pair[1]:
+        whisper_rule += f"  - 句尾明显放慢拖长时，可用 {slow_pair[0]} 和 {slow_pair[1]} 包住那一小段。\n"
 
     cry_rule = "  - "
     if tearful_tag:
@@ -109,15 +221,33 @@ def prompt_addon() -> str:
     else:
         cry_rule += "一般的难过、寂寞不要误标哭腔。\n"
 
-    # 示例 1 动态拼装，绝不写死已从白名单拿掉的标签
-    if calm_tag and tearful_tag:
-        ex1_ja = f"{calm_tag}大丈夫です。{tearful_tag}声が、震えてしまって……。"
-        ex1_emo = '"arousal":0.45,"intensity":0.6,"valence":-0.5,"phonation":"soft"'
-    elif calm_tag and wistful_tag:
-        ex1_ja = f"{calm_tag}大丈夫です。{wistful_tag}少しだけ、寂しいですね。"
-        ex1_emo = '"arousal":0.3,"intensity":0.4,"valence":-0.3,"phonation":"soft"'
-    elif len(TONE_TAGS) >= 2:
-        ex1_ja = f"{TONE_TAGS[0]}大丈夫です。{TONE_TAGS[1]}本当は、少し驚きました。"
+    # 示例 1（情绪渐变，自写非哭腔示例）：全部标签动态检查白名单，绝不写死已移除的标签
+    if cheerful_tag and flustered_tag and shy_tag:
+        ex1_ja = (
+            f"{cheerful_tag}今日の焼き菓子、自信作なんですよ！"
+            f"{quick_gasp}{flustered_tag}えっ、そんなにじっと見られたら……"
+            f"{exhale_tag}{shy_tag}なんだか、急に恥ずかしくなってきました。"
+        )
+        ex1_emo = '"arousal":0.6,"intensity":0.65,"valence":0.25,"phonation":"soft"'
+    elif exasperated_tag and concerned_tag and gentle_tag:
+        ex1_ja = (
+            f"{exasperated_tag}もう、少しは休んでと言いましたのに！"
+            f"{sharp_gasp}{concerned_tag}……えっ、肩がこんなに張って。"
+            f"{sigh_tag}{gentle_tag}今すぐ温かいお茶を淹れますから、座ってくださいね。"
+        )
+        ex1_emo = '"arousal":0.5,"intensity":0.6,"valence":0.1,"phonation":"soft"'
+    elif calm_tag and concerned_tag:
+        ex1_ja = f"{calm_tag}本日の巡回報告は以上です。{inhale_tag}{concerned_tag}……ただ、少し顔色が優れませんね。"
+        ex1_emo = '"arousal":0.45,"intensity":0.55,"valence":-0.15,"phonation":"voiced"'
+    elif len(TONE_TAGS) >= 3:
+        ex1_ja = (
+            f"{TONE_TAGS[0]}本日の報告は以上です。"
+            f"{inhale_tag}{TONE_TAGS[1]}えっ、本当ですか？"
+            f"{exhale_tag}{TONE_TAGS[2]}……それは、とても嬉しいですね。"
+        )
+        ex1_emo = '"arousal":0.5,"intensity":0.55,"valence":0.2,"phonation":"voiced"'
+    elif len(TONE_TAGS) == 2:
+        ex1_ja = f"{TONE_TAGS[0]}大丈夫です。{inhale_tag}{TONE_TAGS[1]}本当は、少し驚きました。"
         ex1_emo = '"arousal":0.45,"intensity":0.5,"valence":0.0,"phonation":"voiced"'
     elif len(TONE_TAGS) == 1:
         ex1_ja = f"{TONE_TAGS[0]}本当は、少し驚きました。"
@@ -126,22 +256,38 @@ def prompt_addon() -> str:
         ex1_ja = "大丈夫です。本当は、少し驚きました。"
         ex1_emo = '"arousal":0.3,"intensity":0.4,"valence":0.0,"phonation":"voiced"'
 
+    soft_ex_line = ""
+    soft_tone = sleepy_tag or gentle_tag or (TONE_TAGS[0] if TONE_TAGS else "")
+    if soft_pair[0] and soft_pair[1] and soft_tone:
+        if slow_pair[0] and slow_pair[1]:
+            ex_soft_ja = (
+                f"{soft_pair[0]}{soft_tone}もうこんな時間ですね、指揮官……"
+                f"{inhale_tag}{slow_pair[0]}無理をせず、少し目を閉じましょうか。{slow_pair[1]}{soft_pair[1]}"
+            )
+        else:
+            ex_soft_ja = f"{soft_pair[0]}{soft_tone}もうこんな時間ですね、指揮官……{inhale_tag}少し目を閉じましょうか。{soft_pair[1]}"
+        soft_ex_line = (
+            f'  - 示例 2（轻声放慢）：{{"ja":"{ex_soft_ja}","arousal":0.2,"intensity":0.35,"valence":0.15,"phonation":"soft"}}\n'
+        )
+
+    plain_ex_num = "3" if soft_ex_line else "2"
     return (
         "\n· 句内语音标签（直接写进 JSON 的 ja 字段译文里，不要另开带标签的字段）：\n"
         "  - 标签只能从下面列表原样抄，绝不自己编造：\n"
         f"    语气：{tones}\n"
         f"    声音：{sounds}\n"
         f"    范围：{ranges}\n"
-        "  - 平静陈述、交代日常事情、或普通的日常叮嘱与礼貌关心（如问候、汇报、提醒）："
-        "一个标签都不用写（不要写平静或温柔类标签；只有明确在安抚、心疼或显露明显温柔情绪时才用温柔类标签）。\n"
-        "  - 台词真带情绪（高兴、温柔、害羞、难过、担心、闹别扭、调侃、犯困等）：句首写一个语气标签；后半句情绪明显变了，再在变化处写第二个。\n"
+        + plain_rule
+        + single_rule
+        + grad_rule
         + sound_rule
         + whisper_rule
         + cry_rule
         + "  - 标签不影响其它 JSON 字段：arousal、intensity、valence、phonation 仍按整句真实说话方式如实判断（例如悄悄话句子 phonation 仍填 whispered）。\n"
         + "  - 标签不算译文，不能因此漏译、合并或改写正文。\n"
-        + f'  - 示例 1（有情绪/变化）：{{"ja":"{ex1_ja}",{ex1_emo}}}\n'
-        + '  - 示例 2（平静日常，不加标签）：{"ja":"お茶をお入れしましたよ、指揮官。","arousal":0.25,"intensity":0.3,"valence":0.2,"phonation":"voiced"}'
+        + f'  - 示例 1（情绪渐变，多步递进）：{{"ja":"{ex1_ja}",{ex1_emo}}}\n'
+        + soft_ex_line
+        + f'  - 示例 {plain_ex_num}（平静日常，不加标签）：{{"ja":"お茶をお入れしましたよ、指揮官。","arousal":0.25,"intensity":0.3,"valence":0.2,"phonation":"voiced"}}'
     )
 
 
@@ -212,8 +358,28 @@ def strip_tags(text: str) -> str:
     return split(text)[0]
 
 
-def cap_tags(tags, limit: int = MAX_TAGS_PER_SEGMENT) -> list[dict]:
-    """每段最多保留 `limit` 个标签：语气标签优先，同级靠前优先；范围标签一对算 1 个。"""
+def tag_limit_for_text(text: str) -> int:
+    """按预计时长（念得出的字数 ÷ SPEECH_CHARS_PER_SEC）定本段标签上限。
+
+    < 5 s → 2 个、5–10 s → 3 个、10–15 s → 4 个、> 15 s → 5 个。
+    """
+    sec = spoken_len(text) / SPEECH_CHARS_PER_SEC
+    if sec < 5.0:
+        return 2
+    if sec <= 10.0:
+        return 3
+    if sec <= 15.0:
+        return 4
+    return 5
+
+
+def cap_tags(tags, limit: int | None = None, *, text: str | None = None) -> list[dict]:
+    """每段最多保留 `limit` 个标签（未传 `limit` 时若给 `text` 则按预计时长定档，否则用 `MAX_TAGS_PER_SEGMENT`）。
+
+    语气标签优先，同级靠前优先；范围标签一对算 1 个。
+    """
+    if limit is None:
+        limit = tag_limit_for_text(text) if text is not None else MAX_TAGS_PER_SEGMENT
     if not tags or limit <= 0:
         return []
     if len(tags) <= limit:
@@ -328,11 +494,11 @@ def _pos_to_index(text: str, spoken_indices: list[int], pos: int) -> int:
     return idx
 
 
-def join(text: str, tags) -> str:
-    """按说话字计数把标签插回文本（自动按每段上限裁剪）。"""
+def join(text: str, tags, limit: int | None = None) -> str:
+    """按说话字计数把标签插回文本（自动按预计时长上限裁剪）。"""
     if not text or not tags:
         return text or ""
-    capped = cap_tags(tags)
+    capped = cap_tags(tags, limit=limit, text=text)
     if not capped:
         return text
     range_open = {op: cl for op, cl in RANGE_TAGS}
@@ -353,10 +519,11 @@ def join(text: str, tags) -> str:
             if end <= pos:
                 continue
             end_idx = _pos_to_index(text, spoken_indices, end)
-            events.append((idx, 1, seq, op))
+            open_seq = seq
+            events.append((idx, 1, open_seq, op))
             seq += 1
-            events.append((end_idx, 0, seq, cl))
-            seq += 1
+            # 同一结束位置先关后开的标签（-open_seq），保持 <soft>...<slow>...</slow></soft> 正确嵌套。
+            events.append((end_idx, 0, -open_seq, cl))
         else:
             events.append((idx, 1, seq, t["tag"]))
             seq += 1
@@ -420,6 +587,6 @@ def split_for_pieces(pieces: list[str], tags) -> list[list[dict]]:
             if t.get("kind") == "tone":
                 active_tone = t
                 break
-        out.append(cap_tags(local))
+        out.append(cap_tags(local, text=piece))
         offset = end
     return out
