@@ -258,13 +258,13 @@ HEDGE_S = float(os.environ.get("ALBION_TRANSLATE_HEDGE_S", "5"))
 CAPTION_HEDGE_S = float(os.environ.get("ALBION_CAPTION_HEDGE_S", "1.5"))
 
 
-def to_japanese_ex(text: str, context: str = ""):
+def to_japanese_ex(text: str, context: str = "", voice_tags: bool | None = None, unit_id: str = ""):
     """中文 → (日语, 情绪提示)。**与 `to_japanese` 同口径、同兜底**，只是多带一个情绪结构。
 
-    情绪提示是"锦上添花"：拿不到就是 None，规划器会退回关键词表 + 文本先验。
-    译文则要**过句数这道闸**：少句（模型为凑 JSON 漏译）视同失败，整段退回老路径重译 ——
-    宁可多花一次调用，也不能让用户少听到一句话。
+    `voice_tags=None` 时读 `ALBION_VOICE_TAGS`（行为与改前完全一致）；传 `False` 可按单元
+    跳过标签提示（如已确认的亲密单元）。
     """
+    vt_mod = globals()["voice_tags"]
     t = " ".join((text or "").split())
     if not t or not _SPEAKABLE.search(t):
         return "", None
@@ -289,24 +289,25 @@ def to_japanese_ex(text: str, context: str = ""):
             # 拒绝闸门同样套在 JSON 这条腿上（2026-11-09）：英文拒绝在 _parse_emotion_json 里抠不出 ja，
             # 但 got 非空 ⇒ 不走下面 DeepSeek 的 JSON 腿，白等一次又退回 to_japanese 再问一次 Gemini（还是拒）。
             # 过 _leg 之后拒绝＝空串，直接落到 DeepSeek，译文和情绪一起拿回来。正常 JSON 里有日文，不会误判。
-            tags_on = voice_tags.voice_tags_on()
-            emo_prompt = TRANSLATE_PROMPT + EMOTION_PROMPT + (voice_tags.prompt_addon() if tags_on else "")
+            tags_on = vt_mod.voice_tags_on() if voice_tags is None else bool(voice_tags)
+            emo_prompt = TRANSLATE_PROMPT + EMOTION_PROMPT + (vt_mod.prompt_addon() if tags_on else "")
             prompt, user_text = with_context(emo_prompt, t, context)
             # 对冲：首腿超过 HEDGE_S 还没回来就并行发 DeepSeek 的 JSON 腿（同一次调用顺带情绪），
             # 谁先给出合格译文用谁。首腿先回但被拒时，已在路上的对冲腿照样等到底。
-            got, _win, fired = _hedge(
-                t,
-                lambda: _leg(t, "首腿", ask_brain, user_text, prompt=prompt),
-                lambda: _leg(t, "DeepSeek", _ask, key, user_text, model, endpoint, prompt=prompt),
-                enabled=bool(key))
-            if not got and key and not fired:
-                got = _ask(key, user_text, model, endpoint, prompt=prompt)
+            with _translate_scope(unit_id, tags_on):
+                got, _win, fired = _hedge(
+                    t,
+                    lambda: _leg(t, "首腿", ask_brain, user_text, prompt=prompt),
+                    lambda: _leg(t, "DeepSeek", _ask, key, user_text, model, endpoint, prompt=prompt),
+                    enabled=bool(key))
+                if not got and key and not fired:
+                    got = _ask(key, user_text, model, endpoint, prompt=prompt)
             ja, emo = _parse_emotion_json(got) if got else ("", None)
             vtags = []
             if tags_on and ja:
-                ja, vtags = voice_tags.split(ja)
+                ja, vtags = vt_mod.split(ja)
                 ja = ja.strip()
-                vtags = voice_tags.apply_sound_fallback(ja, vtags)
+                vtags = vt_mod.apply_sound_fallback(ja, vtags)
             if ja and _complete(t, ja):
                 # 中文原文里的明示线索由**我们自己的规则**抽（确定性、不依赖模型回抄），
                 # 它们在日语译文里已经看不到了（`（小声）` 会被译成日语、emoji 会被丢掉）。
@@ -329,10 +330,11 @@ def to_japanese_ex(text: str, context: str = ""):
                 print("[translate] 所有腿都没拿到可用的日语译文（拒绝或失败），这句不念 source=%s" % text_meta(t),
                       flush=True)
                 return "", None
-        ja = to_japanese(t)                      # 用剥好的文本：字数闸 `_complete` 比的也是它
-        if ja and not _complete(t, ja) and len(_clauses(t)) > 1:
-            print("[translate] 译文疑似漏分句（%s -> %s），逐分句重译" % (text_meta(t), text_meta(ja)), flush=True)
-            ja = to_japanese(t, by_clause=True) or ja
+        with _translate_scope(unit_id, False):
+            ja = to_japanese(t)                      # 用剥好的文本：字数闸 `_complete` 比的也是它
+            if ja and not _complete(t, ja) and len(_clauses(t)) > 1:
+                print("[translate] 译文疑似漏分句（%s -> %s），逐分句重译" % (text_meta(t), text_meta(ja)), flush=True)
+                ja = to_japanese(t, by_clause=True) or ja
         return ja, None
 
 
@@ -446,8 +448,9 @@ def _hedge(src: str, first, hedge, delay=None, enabled=True):
         return txt, ("first" if txt else "none"), False
     pool = ThreadPoolExecutor(max_workers=2)
     dl = getattr(_MAGPIE_DEADLINE, "value", None)
+    meta = getattr(_TRANSLATE_META, "value", None)
     try:
-        f = pool.submit(_run_with_deadline, dl, first)
+        f = pool.submit(_run_with_scope, dl, meta, first)
         done, _ = _futures_wait([f], timeout=delay)
         if done or not _on():                 # 首腿按时回来 / 根本没有退路腿：不打扰
             try:
@@ -456,7 +459,7 @@ def _hedge(src: str, first, hedge, delay=None, enabled=True):
                 txt = ""
                 print("[translate] 首腿异常：%s" % type(e).__name__, flush=True)
             return txt, ("first" if txt else "none"), False
-        h = pool.submit(hedge)
+        h = pool.submit(_run_with_scope, dl, meta, hedge)
         print("[translate] hedge fired（首腿 >%.1fs 未回）source=%s" % (delay, text_meta(src)), flush=True)
         pending = {f, h}
         while pending:                        # 首腿先回但被拒（空串）→ 继续等已在路上的对冲腿
@@ -728,6 +731,30 @@ MAGPIE_RETRY_BACKOFF = 1.0
 _mono = time.monotonic
 _sleep = time.sleep
 _MAGPIE_DEADLINE = threading.local()
+_TRANSLATE_META = threading.local()
+
+
+@contextlib.contextmanager
+def _translate_scope(unit_id: str = "", tags_on: bool = False):
+    """记录本次翻译所属单元与是否带标签提示，供单次模型调用计时日志读取（不落原文）。"""
+    prev = getattr(_TRANSLATE_META, "value", None)
+    _TRANSLATE_META.value = {"unit": unit_id or "-", "voice_tags": bool(tags_on)}
+    try:
+        yield
+    finally:
+        _TRANSLATE_META.value = prev
+
+
+def _log_translate_call(leg: str, model: str, elapsed_ms: float, out_chars: int, status: str = "ok") -> None:
+    """每次翻译模型调用落一行结构化计时（不落原文，便于拆模型耗时 vs 排队）。"""
+    meta = getattr(_TRANSLATE_META, "value", None) or {}
+    unit = meta.get("unit") or "-"
+    tags = 1 if meta.get("voice_tags") else 0
+    print(
+        f"[{time.strftime('%H:%M:%S')}] [translate-call] unit={unit} leg={leg} model={model} "
+        f"voice_tags={tags} ms={max(0.0, elapsed_ms):.0f} out_chars={out_chars} status={status}",
+        flush=True,
+    )
 _magpie_down_until = 0.0
 _magpie_compress_down_until = 0.0
 _magpie_fb_down_until = 0.0
@@ -869,6 +896,19 @@ def _run_with_deadline(deadline, fn, *args, **kwargs):
         _MAGPIE_DEADLINE.value = prev
 
 
+def _run_with_scope(deadline, meta, fn, *args, **kwargs):
+    """跨线程继承统一截止时间与翻译日志元数据。"""
+    prev_dl = getattr(_MAGPIE_DEADLINE, "value", None)
+    prev_meta = getattr(_TRANSLATE_META, "value", None)
+    _MAGPIE_DEADLINE.value = deadline
+    _TRANSLATE_META.value = meta
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _MAGPIE_DEADLINE.value = prev_dl
+        _TRANSLATE_META.value = prev_meta
+
+
 def _magpie_try_fallback(text: str, model: str, fb: str, prompt: str | None = None,
                          *, timeout: float | None = None) -> tuple[str, str]:
     """打一次 magpie 串行退路，返回 `(译文, 状态)`；被拒不置冷却，成功清冷却。"""
@@ -878,16 +918,21 @@ def _magpie_try_fallback(text: str, model: str, fb: str, prompt: str | None = No
                             {"role": "user", "content": text}]}
     if MAGPIE_FALLBACK_EFFORT:
         payload["reasoning_effort"] = MAGPIE_FALLBACK_EFFORT
+    call_t0 = _mono()
     txt, why = _magpie_once(payload, timeout=timeout or MAGPIE_FALLBACK_TIMEOUT)
+    elapsed_ms = (_mono() - call_t0) * 1000.0
     if txt:
         if _looks_rejected(text, txt):
+            _log_translate_call("magpie_fallback", fb, elapsed_ms, len(txt), "refusal")
             print("[translate] 退路 %s 被拒（refusal） source=%s ⇒ 换下一腿"
                   % (fb, text_meta(text)), flush=True)
             return "", "refusal"
+        _log_translate_call("magpie_fallback", fb, elapsed_ms, len(txt), "ok")
         _magpie_fb_down_until = 0.0
         print("[translate] 首腿 %s 没成 ⇒ 退路 %s 接上了" % (model, fb), flush=True)
         _tlog("magpie 退路 %s 接上（首腿 %s 失败）" % (fb, model))
         return txt, ""
+    _log_translate_call("magpie_fallback", fb, elapsed_ms, 0, why or "empty")
     _magpie_fb_down_until = time.time() + MAGPIE_FALLBACK_DOWN_SEC
     print("[translate] 退路 %s 也没成（%s），%.0fs 内优先走另一条腿"
           % (fb, why, MAGPIE_FALLBACK_DOWN_SEC), flush=True)
@@ -906,14 +951,19 @@ def _magpie_try_primary(text: str, model: str, prompt: str | None = None,
     compress = (bool(MAGPIE_EFFORT) and MAGPIE_EFFORT.lower() not in ("0", "off", "default")
                 and now >= _magpie_compress_down_until)
     if compress:
+        call_t0 = _mono()
         txt, why = _magpie_once(dict(base, reasoning_effort=MAGPIE_EFFORT), timeout=timeout)
+        elapsed_ms = (_mono() - call_t0) * 1000.0
         if txt:
             if _looks_rejected(text, txt):
+                _log_translate_call("magpie_primary", model, elapsed_ms, len(txt), "refusal")
                 print("[translate] magpie 首腿 %s 被拒（refusal） source=%s ⇒ 换下一腿"
                       % (model, text_meta(text)), flush=True)
                 return "", "refusal"
+            _log_translate_call("magpie_primary", model, elapsed_ms, len(txt), "ok")
             _magpie_down_until = 0.0
             return txt, ""
+        _log_translate_call("magpie_primary", model, elapsed_ms, 0, why or "empty")
         _tlog(f"magpie {model} 压思考失败 source={text_meta(text)} : {why}")
         if _magpie_is_transient_err(why):
             # 2026-12-08：超时/5xx/429 是上游慢或瞬态故障，不是不认 reasoning_effort；
@@ -926,14 +976,19 @@ def _magpie_try_primary(text: str, model: str, prompt: str | None = None,
             print("[translate] magpie 压思考没成（%s），%.0fs 内不再压思考，本句直接换下一腿"
                   % (why, MAGPIE_COMPRESS_DOWN_SEC), flush=True)
         return "", why
+    call_t0 = _mono()
     txt, why = _magpie_once(base, timeout=timeout)
+    elapsed_ms = (_mono() - call_t0) * 1000.0
     if txt:
         if _looks_rejected(text, txt):
+            _log_translate_call("magpie_primary", model, elapsed_ms, len(txt), "refusal")
             print("[translate] magpie 首腿 %s 被拒（refusal） source=%s ⇒ 换下一腿"
                   % (model, text_meta(text)), flush=True)
             return "", "refusal"
+        _log_translate_call("magpie_primary", model, elapsed_ms, len(txt), "ok")
         _magpie_down_until = 0.0
         return txt, ""
+    _log_translate_call("magpie_primary", model, elapsed_ms, 0, why or "empty")
     _magpie_down_until = time.time() + MAGPIE_DOWN_SEC
     print(f"[translate] magpie {model} 失败（{why}），{MAGPIE_DOWN_SEC:.0f}s 内先走老腿", flush=True)
     _tlog(f"magpie {model} 最终失败 source={text_meta(text)} : {why}")
@@ -1411,16 +1466,19 @@ def _ask_chat(key: str, text: str, model: str, endpoint: str, prompt: str | None
                                  data=json.dumps(payload).encode("utf-8"),
                                  headers={"Content-Type": "application/json",
                                           "Authorization": f"Bearer {key}"})
+    call_t0 = _mono()
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             out = json.loads(r.read().decode("utf-8"))
         msg = ((out.get("choices") or [{}])[0] or {}).get("message") or {}
         txt = str(msg.get("content") or "").strip().strip('"')
         if txt:
+            _log_translate_call("chat", model, (_mono() - call_t0) * 1000.0, len(txt), "ok")
             return txt
         last = "空译文"
     except Exception as e:  # noqa: BLE001
         last = type(e).__name__
+    _log_translate_call("chat", model, (_mono() - call_t0) * 1000.0, 0, last)
     print(f"[translate] {model} chat 失败：{last}", flush=True)
     _tlog(f"{model} chat 失败 source={text_meta(text)} : {last}")
     return ""
@@ -1450,6 +1508,7 @@ def _ask(key: str, text: str, model: str, endpoint: str | None = None,
                                      headers={"Content-Type": "application/json",
                                               "Authorization": f"Bearer {key}",
                                               "User-Agent": "cli"})
+        call_t0 = _mono()
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 out = json.loads(r.read().decode("utf-8"))
@@ -1461,10 +1520,13 @@ def _ask(key: str, text: str, model: str, endpoint: str | None = None,
                             txt += c.get("text") or ""
             txt = txt.strip().strip('"')
             if txt:
+                _log_translate_call("responses", model, (_mono() - call_t0) * 1000.0, len(txt), "ok")
                 return txt
             last = "空译文"
+            _log_translate_call("responses", model, (_mono() - call_t0) * 1000.0, 0, "empty")
         except Exception as e:  # noqa: BLE001 - 翻译失败不该让整条链路 500
-            last = type(e).__name__
+            err_kind = type(e).__name__
+            last = err_kind
             # 只记 "HTTP Error 400: Bad Request" 查不出原因（2026-10-14 两把 key 都 400）：带上服务端的错误体，去掉 key
             if isinstance(e, urllib.error.HTTPError):
                 try:
@@ -1474,10 +1536,12 @@ def _ask(key: str, text: str, model: str, endpoint: str | None = None,
                     detail = ""
                 if "insufficient credits" in detail.lower():
                     # 额度用完：换个参数重试也没用，这把 key 冷却一段时间不再打
+                    _log_translate_call("responses", model, (_mono() - call_t0) * 1000.0, 0, err_kind)
                     _KEY_DOWN[key] = time.time() + CREDIT_COOLDOWN
                     _tlog(f"{model} key 额度用完，冷却 {CREDIT_COOLDOWN:.0f}s")
                     print(f"[translate] 这把 key 额度用完，冷却 {CREDIT_COOLDOWN:.0f}s", flush=True)
                     break
+            _log_translate_call("responses", model, (_mono() - call_t0) * 1000.0, 0, err_kind)
             _tlog(f"{model} source={text_meta(text)} : {last}")
         if i == 0 and TRANSLATE_NOTHINK:
             print("[translate] 关思考那次没成，退回原样重试", flush=True)
