@@ -21,6 +21,8 @@
 不联网、不用 GPU：翻译腿是替身，`/v2/plan` 用 httpx.MockTransport。
 """
 import asyncio
+import contextlib
+import io
 import json
 import os
 import sys
@@ -1302,6 +1304,89 @@ class TestIntimateGoesToCodebook(unittest.TestCase):
         seg = res.ja_segments[0]
         self.assertIn("voice_caption", seg)
         self.assertIsNone(VC.validate_caption(seg["voice_caption"]))
+
+
+class TestCryBeatsIntimateAnchor(unittest.TestCase):
+    """#77：哭戏里的抽泣（うっ/ん…）被 `SP._match` 判成亲密 style 时会走喘息锚，哭戏被念成喘。
+
+    修法：只用句面关键词表判出亲密那一支（无 ACT 阶段、也不在同条回复/前文亲密里）——
+    中文原文有哭的证据（`sob_of` / `cry_cue`）**且** `emo["valence"] <= -0.3` ⇒ 不走亲密锚，
+    让 `voice_caption` 按哭描述。ACT 阶段支 / `turn_intimate` 支 / 跨轮窗口支都不动。
+    """
+
+    # 76 的 D12（公开 L02 哭戏句，不是真实聊天记录）+ 一条会命中亲密 style 的译文
+    CRY_ZH = "呜……对不起，指挥官……您送我的重要茶杯，被我摔碎了……"
+    CRY_JA = "うっ……ん……ごめんなさい、指揮官……"
+    NEG_EMO = {"valence": -0.55, "arousal": 0.4, "intensity": 0.5, "phonation": "breathy"}
+
+    def setUp(self):
+        B2._last_intimate_at = None
+
+    def test_cry_with_intimate_style_and_negative_valence_skips_anchor(self):
+        self.assertEqual(SP.STYLE_FAMILY.get(SP._match(self.CRY_JA) or "calm"), "intimate",
+                         "前提：译文句面被判成亲密 style（拟声命中）")
+        self.assertIsNone(B2.intimate_codebook_anchor(self.NEG_EMO, self.CRY_JA, self.CRY_ZH))
+        # 不走亲密锚后，后面的 voice_caption 按快哭描述（不是喘息锚/撒娇）
+        cap = VC.caption_for(self.NEG_EMO, self.CRY_JA, self.CRY_ZH)
+        self.assertEqual(cap, VC.compose_caption("cry", "normal"))
+        self.assertEqual(cap, "今にも泣き出しそうに、声を震わせて話す。")
+        self.assertNotEqual(cap, CB.A_BREATHY)
+
+    def test_intimate_line_with_wu_opening_still_anchors(self):
+        """亲密句：「呜……」开头 + valence ≥ 0（或缺省）+ 喘息拟声 → 仍走亲密锚。"""
+        zh = "呜……好舒服……不要停……"
+        ja = "はぁ……んっ……もっと、感じて……"
+        self.assertTrue(VC.cry_cue(zh), "74b 的「呜……」开头规则在亲密句里也会命中")
+        self.assertEqual(SP.STYLE_FAMILY.get(SP._match(ja) or "calm"), "intimate")
+        for emo in ({"valence": 0.0, "arousal": 0.5}, {"valence": 0.3, "arousal": 0.5},
+                    {"arousal": 0.5}):
+            a = B2.intimate_codebook_anchor(emo, ja, zh)
+            self.assertIsNotNone(a, emo)
+            self.assertEqual(a["family"], "intimate", emo)
+
+    def test_negative_valence_without_cry_evidence_still_anchors(self):
+        """只有负 valence、中文没有哭的证据 ⇒ 不动（这句不是哭）。"""
+        zh = "别趴在桌上睡，肩上要着凉的。"
+        ja = "はぁ……んっ……もっと、感じて……"
+        emo = {"valence": -0.6, "arousal": 0.3}
+        self.assertFalse(VC.cry_cue(zh))
+        self.assertIsNotNone(B2.intimate_codebook_anchor(emo, ja, zh))
+
+    def test_act_intimate_stage_beats_cry_guard(self):
+        """有 ACT intimate 阶段时，即使中文有哭证据 + 负 valence，仍走亲密（ACT 优先）。"""
+        zh = '<|ACT:{"emotion":"awkward","intimate":"steady"}|>' + self.CRY_ZH
+        a = B2.intimate_codebook_anchor(self.NEG_EMO, self.CRY_JA, zh)
+        self.assertIsNotNone(a)
+        self.assertEqual((a["family"], a["why"]), ("intimate", "act:steady"))
+
+    def test_same_turn_intimate_beats_cry_guard(self):
+        """同条回复已在亲密（same_turn / 前文亲密）⇒ 仍走亲密锚。"""
+        a = B2.intimate_codebook_anchor(self.NEG_EMO, self.CRY_JA, self.CRY_ZH,
+                                        same_turn_intimate=True)
+        self.assertIsNotNone(a)
+        self.assertEqual(a["family"], "intimate")
+        ctx = "はぁ……指揮官……んっ……"
+        b = B2.intimate_codebook_anchor(self.NEG_EMO, self.CRY_JA, self.CRY_ZH, context_before=ctx)
+        self.assertIsNotNone(b)
+        self.assertEqual(b["family"], "intimate")
+
+    def test_cry_guard_logs_reason_without_original_text(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            B2.intimate_codebook_anchor(self.NEG_EMO, self.CRY_JA, self.CRY_ZH, unit_id="u77")
+        out = buf.getvalue()
+        self.assertIn("[voice] unit=u77 哭戏优先，不走亲密锚", out)
+        self.assertNotIn(self.CRY_ZH, out, "日志不落中文原文")
+        self.assertNotIn("うっ", out, "日志不落日文译文")
+
+    def test_prepare_keeps_cry_caption_instead_of_intimate(self):
+        """接线：D12 这种单元在 prepare 结果里没有段级 intimate，voice_caption 是哭描述。"""
+        s, _ = svc(ja=self.CRY_JA, emo=dict(self.NEG_EMO))
+        with mock.patch.dict(os.environ, ON):
+            res = prepare(s, req(unit_id="cry", speech=self.CRY_ZH, raw=self.CRY_ZH))
+        seg = res.ja_segments[0]
+        self.assertNotIn("intimate", seg)
+        self.assertEqual(seg["voice_caption"], VC.compose_caption("cry", "normal"))
 
 
 class TestIntimateAnchorReachesPlan(unittest.TestCase):

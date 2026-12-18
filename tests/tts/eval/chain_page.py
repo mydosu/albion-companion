@@ -149,6 +149,38 @@ def page_js(questions):
     return (PAGE_JS % json.dumps(qs, ensure_ascii=False)) + NOISE_BED_JS
 
 
+_SCRIPT_RE = re.compile(r"<script\b[\s\S]*?</script>", re.I)
+_STYLE_RE = re.compile(r"<style\b[\s\S]*?</style>", re.I)
+_TAG_RE = re.compile(r"<[^>]+>")
+_FORBIDDEN_RE = {w: re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w)) for w in FORBIDDEN}
+
+
+def visible_text(page_html):
+    """用户看得见的文字（小写）：去掉 `<script>…</script>` / `<style>…</style>` 再剥标签。
+
+    整页源码会把自带 `NOISE_BED_JS` 里的 JS 关键字 `new`（`new AC()`）误报成版本泄露，
+    所以泄露检查只看用户能看到的文字（2026-12-18，#77）。
+    """
+    t = _SCRIPT_RE.sub(" ", page_html or "")
+    t = _STYLE_RE.sub(" ", t)
+    return _TAG_RE.sub(" ", t).lower()
+
+
+def leak_check(page_html, page_dir=None):
+    """盲听页泄露检查：只扫用户看得见的文字 + 页面目录文件名（不扫脚本源码）。返回命中列表。"""
+    bad = []
+    vis = visible_text(page_html)
+    for w in FORBIDDEN:
+        if _FORBIDDEN_RE[w].search(vis):
+            bad.append("visible word " + w)
+    if page_dir is not None:
+        for p in pathlib.Path(page_dir).iterdir():
+            for w in FORBIDDEN:
+                if _FORBIDDEN_RE[w].search(p.name.lower()):
+                    bad.append("filename word %s: %s" % (w, p.name))
+    return bad
+
+
 def main():
     sel = json.loads(SEL.read_text(encoding="utf-8"))
     items = list(sel["daily"]) + list(sel["intimate"])
@@ -229,16 +261,8 @@ def main():
         "missing_audio": missing,
     }
     (OUT / "listen_key.json").write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
-    # leak check
-    src = page_html.lower()
-    bad = []
-    for w in FORBIDDEN:
-        if re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), src):
-            bad.append("page source word " + w)
-    for p in PAGE.iterdir():
-        for w in FORBIDDEN:
-            if re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(w), p.name.lower()):
-                bad.append("filename word %s: %s" % (w, p.name))
+    # leak check：只扫可见文字 + 文件名（脚本里的 JS 关键字 new 不是版本泄露）
+    bad = leak_check(page_html, page_dir=PAGE)
     summary = {"page": str(PAGE / "index.html"), "wavs": len(list(PAGE.glob("*.wav"))),
                "questions": len(questions), "missing": missing, "leak_bad": bad,
                "written_at": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}

@@ -458,6 +458,24 @@ def _has_scene_switch(emo, ja_text, zh_text):
     return False
 
 
+def _cry_blocks_intimate_anchor(emo, ja_text, zh_text):
+    """哭戏优先：中文有哭的证据 + 情绪负向（valence<=-0.3）⇒ 返回证据名，别走亲密锚（#77）。
+
+    为什么带 valence：74b 起「呜……」开头/「说好不哭」等也算快哭，亲密段里同样常见
+    （「呜……好舒服」），只看文字分不开；亲密句的 valence 不会是负的。
+    返回 `"sob"` / `"cue"`（`voice_caption.sob_of` / `cry_cue`）或 None。
+    """
+    va = emo.get("valence") if isinstance(emo, dict) else None
+    if isinstance(va, bool) or not isinstance(va, (int, float)) or float(va) > -0.3:
+        return None
+    z = zh_text or ""
+    if voice_caption.sob_of(z, ja_text or ""):
+        return "sob"
+    if voice_caption.cry_cue(z):
+        return "cue"
+    return None
+
+
 # 跨轮兜底（2026-11-09，补 02 号那种「本轮第一句、只有拟声」）：9885 现在不发前文，
 # 而本轮第一句连 `source_prefix` 都是空，句面又只能读成 bright —— 只剩「刚才有没有在亲密」
 # 这一条线索可依。所以记下**上一次真的走亲密锚**的时刻（不管走的是哪条分支，2026-11-09）。
@@ -496,7 +514,8 @@ def act_intimate_stage(text):
     return v if v in INTIMATE_STAGES else None
 
 
-def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before="", *, same_turn_intimate=False):
+def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before="", *,
+                             same_turn_intimate=False, unit_id=""):
     """族=intimate 时的码本锚决定。返回 dict 或 None（None = 照旧走自由描述）。
 
     返回 `{"family", "caption", "cfg", "tier", "hint", "why"}`：
@@ -521,6 +540,10 @@ def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before="", *, sam
         （`why="turn+cont"` / `"ctx+cont"`），不再掉回日常 `voice_caption`；
       * 跨轮 30 分钟窗口 `_intimate_recent()` 条件**不放宽**，不把日常回复拉进亲密。
     窗口**外**的行为保持不变：句面亲密照旧走锚，其余一律 None（还是自由描述）。
+    2026-12-18 哭戏优先（#77）：**句面关键词表判出亲密**那一支（无 ACT 阶段、也不在同条回复/
+    前文亲密里），若中文原文有哭的证据（`sob_of` / `cry_cue`）且 `emo["valence"] <= -0.3`，
+    不走亲密锚（return None）——D12 的「うっ/ん…」是抽泣，原来被 `SP._match` 判成亲密 style
+    走了喘息锚、哭戏被念成喘。ACT 阶段那支与 `turn_intimate` 那支不动。
     """
     global _last_intimate_at
     # 脑自己标的阶段排在最前（2026-11-10）：句面可能只有台词、读不出族，可「现在进行到哪一步」
@@ -550,6 +573,13 @@ def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before="", *, sam
     ctx_intimate = _ctx_family(context_before) == INTIMATE_FAMILY
     turn_intimate = bool(same_turn_intimate) or ctx_intimate
     if SP.STYLE_FAMILY.get(style or "calm") == INTIMATE_FAMILY:
+        # #77 哭戏优先：没有 ACT 阶段、也不在同条回复/前文亲密里时，句面亲密词表（うっ/ん… 等）
+        # 可能是抽泣不是喘；中文有哭的证据 + valence 负向 ⇒ 让后面的 voice_caption 按哭描述。
+        cry = None if turn_intimate else _cry_blocks_intimate_anchor(emo, ja_text, zh_text)
+        if cry:
+            print("[voice] unit=%s 哭戏优先，不走亲密锚（style=%s cry=%s valence=%.2f）"
+                  % (unit_id or "-", style or "-", cry, float(emo.get("valence"))), flush=True)
+            return None
         why = ("moan:%s" % "/".join(hits)) if hits else "hint:%s" % _hint_tier(emo)
     elif turn_intimate:
         near = "ctx" if ctx_intimate else "turn"
@@ -1135,7 +1165,7 @@ class PrepareService:
             turn_key = (req.session_id, req.generation)
             anchor = intimate_codebook_anchor(
                 emo, ja_text, zh_text, context_before=_prior_text(req),
-                same_turn_intimate=self._is_intimate_turn(turn_key))
+                same_turn_intimate=self._is_intimate_turn(turn_key), unit_id=req.unit_id)
             if anchor:
                 self._mark_intimate_turn(turn_key)
                 # 亲密句：**不写** `voice_caption`，让规划器的码本锚说了算（见 anchor 的注释）。
