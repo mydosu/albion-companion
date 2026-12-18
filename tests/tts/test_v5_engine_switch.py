@@ -175,6 +175,21 @@ class EngineV5RequestTest(unittest.TestCase):
         self.assertEqual(kw["num_steps"], 40)
         self.assertAlmostEqual(kw["duration_scale"], 1.15)
 
+    def test_request_kwargs_strips_emoji_from_plain_and_tagged(self):
+        cfg = E5.config({})
+        assets = {"lora": None, "embed": None, "refs": ["a.wav"]}
+        kw_plain = E5.request_kwargs("少し休んでくださいね……🥱", None, "", 7, cfg, assets)
+        self.assertEqual(kw_plain["text"], "少し休んでくださいね……")
+        kw_tagged = E5.request_kwargs(
+            "少し休んでくださいね……🥱",
+            "[gentle, breathy]少し休んでくださいね……😮‍💨🥱",
+            "", 7, cfg, assets,
+        )
+        self.assertEqual(kw_tagged["text"], "[gentle, breathy]少し休んでくださいね……")
+        # 若 tagged 剥完为空则兜底用剥完 emoji 的 plain
+        kw_only_emoji = E5.request_kwargs("はい、指揮官。😊", "🥱", "", 7, cfg, assets)
+        self.assertEqual(kw_only_emoji["text"], "はい、指揮官。")
+
     def test_assets_other_ship_uses_refs_without_lora(self):
         with tempfile.TemporaryDirectory() as d:
             lora = os.path.join(d, "lora")
@@ -291,6 +306,33 @@ class TextTaggedChainTest(unittest.TestCase):
             seg = B2._split_ja_segments([{"sub_index": 0, "text": "はぁ……", "intimate": True,
                                           "emotion": emo}])[0]
         self.assertNotIn("text_tagged", seg)
+
+    def test_v5_strips_emoji_and_never_appends_while_v41_still_appends(self):
+        # 类似 I03 含「看累了/見疲れたら」会触发 🥱，且译文自带不受控 emoji 😊
+        zh = "您要是看累了……就稍微休息一下吧……"
+        ja = "もし見疲れたら……少し休んでくださいね……😊"
+        emo = {"arousal": 0.3, "intensity": 0.3, "valence": 0.1, "phonation": "soft",
+               "voice_tags": [{"tag": "[gentle, breathy]", "pos": 0, "kind": "tone"}]}
+
+        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "v5", "ALBION_VOICE_TAGS": "1",
+                                          "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}):
+            svc5 = B2.PrepareService(None)
+            req5 = B2.PrepareRequest("s_v5", 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
+            seg5 = dict(svc5._ready(req5, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
+        self.assertEqual(seg5["text"], "もし見疲れたら……少し休んでくださいね……")
+        self.assertNotIn("🥱", seg5["text"])
+        self.assertNotIn("😊", seg5["text"])
+        self.assertIn("text_tagged", seg5)
+        self.assertNotIn("🥱", seg5["text_tagged"])
+        self.assertNotIn("😊", seg5["text_tagged"])
+
+        with mock.patch.dict(os.environ, {"ALBION_TTS_ENGINE": "irodori", "ALBION_VOICE_TAGS": "0",
+                                          "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}):
+            svc4 = B2.PrepareService(None)
+            req4 = B2.PrepareRequest("s_v4", 1, "u1", "albion", (0, len(zh)), zh, raw_text=zh)
+            seg4 = dict(svc4._ready(req4, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
+        self.assertTrue(seg4["text"].endswith("🥱"), seg4["text"])
+        self.assertNotIn("😊", seg4["text"])
 
     def test_v41_unit_fields_are_byte_identical_without_tags(self):
         seg = self._prepare(False)[0]

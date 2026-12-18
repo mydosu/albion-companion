@@ -83,5 +83,55 @@ class PriorTextDedupeTest(unittest.TestCase):
                          "上一轮的话。本轮前半句。")
 
 
+class BridgeV2ContextForwardingTest(unittest.TestCase):
+    """bridge_v2._translate_unit 透传 context_before 给 translate_ex，且兼容单参老测试桩。"""
+
+    def test_context_before_is_passed_to_translate_ex(self):
+        import asyncio
+        seen = []
+
+        def tr_ex(seg, context=""):
+            seen.append((seg, context))
+            return "はい、指揮官。", {"arousal": 0.3}
+
+        svc = B2.PrepareService(None, translate_ex=tr_ex)
+        req = B2.PrepareRequest("s1", 1, "u2", "albion", (10, 18), "您先休息一下吧。",
+                                context_before="今天已经忙了一整天了。")
+        res = asyncio.run(svc.prepare(req))
+        self.assertEqual(res.status, "ready")
+        self.assertEqual(seen, [("您先休息一下吧。", "今天已经忙了一整天了。")])
+
+    def test_empty_context_does_not_pass_extra_arg(self):
+        import asyncio
+        seen = []
+
+        def tr_ex(seg, context="__unset__"):
+            seen.append((seg, context))
+            return "はい、指揮官。", {"arousal": 0.3}
+
+        svc = B2.PrepareService(None, translate_ex=tr_ex)
+        req = B2.PrepareRequest("s1", 1, "u1", "albion", (0, 8), "您先休息一下吧。", context_before="")
+        res = asyncio.run(svc.prepare(req))
+        self.assertEqual(res.status, "ready")
+        self.assertEqual(seen, [("您先休息一下吧。", "__unset__")])
+
+    def test_legacy_one_arg_stub_remains_compatible(self):
+        import asyncio
+        from unittest import mock
+
+        seen = []
+        svc = B2.PrepareService(None, translate_ex=lambda s: (seen.append(s) or "はい。", {"arousal": 0.3}))
+        req = B2.PrepareRequest("s1", 1, "u2", "albion", (5, 10), "好的呀。", context_before="前文。")
+        res = asyncio.run(svc.prepare(req))
+        self.assertEqual(res.status, "ready")
+        self.assertEqual(seen, ["好的呀。"])
+
+        # Mock(side_effect=lambda s: ...) 签名带 **kwargs 但 side_effect 只收 1 参也兼容
+        m = mock.Mock(side_effect=lambda s: ("はい。", {"arousal": 0.3}))
+        svc2 = B2.PrepareService(None, translate_ex=m)
+        res2 = asyncio.run(svc2.prepare(req))
+        self.assertEqual(res2.status, "ready")
+
+
 if __name__ == "__main__":
     unittest.main()

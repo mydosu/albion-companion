@@ -25,6 +25,8 @@ import secrets
 import sys
 import time
 
+import voice_caption
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_V5_ROOT = os.path.join(os.path.dirname(HERE), "irodori-v5")
 
@@ -132,13 +134,22 @@ def resolve_assets(ship, cfg, refs, warn=None):
     return {"lora": lora, "embed": embed, "refs": [] if embed else list(refs or [])}
 
 
+def _strip_emoji(text):
+    """兜底剥除所有 emoji（v5 未训 emoji，OOV 字节 token 会合成怪异杂音）。"""
+    clean, _ = voice_caption.strip_emoji(text or "")
+    return clean
+
+
 def request_kwargs(text, text_tagged, style_caption, seed, cfg, assets):
     """`SamplingRequest` 的 kwargs（纯函数，不 import torch，测试直接调）。
 
-    文本优先用 `text_tagged`（桥写了标签才有），没有就用 `text`；现有的日文 caption 当
-    Style caption 传；四个 cfg、步数、时长倍率都来自配置。
+    文本优先用 `text_tagged`（桥写了标签才有），没有就用 `text`；送入前统一剥一次 emoji
+    兜底；现有的日文 caption 当 Style caption 传；四个 cfg、步数、时长倍率都来自配置。
     """
-    kw = {"text": (text_tagged or text or ""), "seed": seed}
+    tagged_clean = _strip_emoji(text_tagged) if (text_tagged or "").strip() else ""
+    plain_clean = _strip_emoji(text)
+    chosen = tagged_clean if tagged_clean.strip() else plain_clean
+    kw = {"text": chosen, "seed": seed}
     if style_caption:
         kw["style_caption"] = style_caption
     if assets.get("embed"):

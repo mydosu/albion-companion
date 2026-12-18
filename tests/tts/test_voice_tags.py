@@ -301,12 +301,15 @@ class SegmentSplitTagsTest(unittest.TestCase):
 
 class PromptAndSwitchOffTest(unittest.TestCase):
     def test_prompt_addon_contains_all_whitelist_tags(self):
+        self.assertIn("[choked sob]", VT.SOUND_TAGS)
         addon = VT.prompt_addon()
         for t in VT.TONE_TAGS + VT.SOUND_TAGS:
             self.assertIn(t, addon)
         for op, cl in VT.RANGE_TAGS:
             self.assertIn(op, addon)
             self.assertIn(cl, addon)
+        self.assertIn("强忍眼泪", addon)
+        self.assertIn("不必等嚎哭", addon)
 
     def test_prompt_addon_all_tags_in_whitelist_even_when_any_tone_removed(self):
         import re
@@ -439,7 +442,7 @@ class BridgeEndToEndAndExclusionsTest(unittest.TestCase):
         self.assertFalse(res["translated"])
         self.assertNotIn("text_tagged", res["ja_segments"][0])
 
-    def test_intimate_anchor_segment_has_no_tags(self):
+    def test_intimate_anchor_segment_uses_intimate_tags_over_translator_tags(self):
         import asyncio
         emo = {"arousal": 0.7, "intensity": 0.7, "phonation": "breathy",
                "voice_tags": [{"tag": "[soft sigh]", "pos": 0, "kind": "sound"}]}
@@ -449,7 +452,12 @@ class BridgeEndToEndAndExclusionsTest(unittest.TestCase):
             res = asyncio.run(svc.prepare(req)).as_dict()
         seg = res["ja_segments"][0]
         self.assertTrue(seg.get("intimate"))
-        self.assertNotIn("text_tagged", seg)
+        self.assertIn("text_tagged", seg)
+        # 覆盖翻译腿的普通标签，改走 intimate_tags 规则且剥标签后逐字等于 text
+        self.assertNotIn("[soft sigh]", seg["text_tagged"])
+        self.assertIn("[soft breathy exhalation]", seg["text_tagged"])
+        self.assertIn("[breathy, trembling]", seg["text_tagged"])
+        self.assertEqual(VT.strip_tags(seg["text_tagged"]), seg["text"])
         self.assertNotIn("voice_tags", seg.get("emotion") or {})
 
     def test_same_text_passthrough_has_no_tags(self):

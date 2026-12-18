@@ -60,6 +60,30 @@ class StageMappingTest(unittest.TestCase):
             tags = IT.tags_for("静かな声で、そう言いました。", bad)
             self.assertEqual(tags[0]["tag"], IT.STAGE_TONE_TAGS[IT.DEFAULT_STAGE])
 
+    def test_short_interjection_and_strong_anchor_use_breathier_tags(self):
+        # 纯短拟声无阶段：前置声音标签 + [breathy, trembling]，不用偏柔的 [gentle, breathy]
+        for plain, want_sound in (("はぁ……", "[soft breathy exhalation]"),
+                                  ("あっ……", "[soft gasp]")):
+            with self.subTest(plain=plain):
+                tags = IT.tags_for(plain, None, anchor_tier="strong")
+                self.assertEqual(tags[0]["kind"], "sound")
+                self.assertEqual(tags[0]["tag"], want_sound)
+                self.assertEqual(tags[1]["kind"], "tone")
+                self.assertEqual(tags[1]["tag"], IT.INTERJECTION_TONE_TAG)
+                joined = VT.join(plain, tags)
+                self.assertTrue(joined.startswith(want_sound + IT.INTERJECTION_TONE_TAG), joined)
+                self.assertEqual(VT.strip_tags(joined), plain)
+
+        # 带正文但无 ACT 阶段、走强亲密锚：用 [breathless, breathy] 而非 steady [gentle, breathy]
+        line = "んっ……そんなに見つめられたら、困ります……"
+        strong_tags = IT.tags_for(line, None, anchor_tier="strong")
+        self.assertEqual(strong_tags[0], {"tag": IT.STRONG_ANCHOR_TONE_TAG, "pos": 0, "kind": "tone"})
+        self.assertEqual(VT.strip_tags(VT.join(line, strong_tags)), line)
+
+        # 弱锚无阶段仍保持 steady [gentle, breathy]
+        weak_tags = IT.tags_for("静かな声で、そう言いました。", None, anchor_tier="weak")
+        self.assertEqual(weak_tags[0]["tag"], IT.STAGE_TONE_TAGS[IT.DEFAULT_STAGE])
+
     def test_punctuation_only_text_gets_no_tags(self):
         self.assertEqual(IT.tags_for("……", "peak"), [])
         self.assertEqual(IT.tags_for("", "peak"), [])
@@ -216,7 +240,7 @@ class BridgePassthroughHookTest(unittest.TestCase):
         self.assertTrue(seg["text_tagged"].startswith(IT.STAGE_TONE_TAGS["slow"]))
         self.assertEqual(VT.strip_tags(seg["text_tagged"]), plain)
 
-    def test_intimate_passthrough_via_anchor_only_uses_default_stage(self):
+    def test_intimate_passthrough_via_anchor_only_uses_breathier_interjection_tags(self):
         plain = "はぁ……。"
         seg = self._ready([plain], "哈啊……。", "哈啊……。", translated=False,
                           context_before="恥ずかしいです……",
@@ -224,9 +248,131 @@ class BridgePassthroughHookTest(unittest.TestCase):
         self.assertTrue(seg.get("intimate"), "本句应走亲密锚")
         self.assertIn("text_tagged", seg)
         self.assertTrue(seg["text_tagged"].startswith(
-            IT.STAGE_TONE_TAGS[IT.DEFAULT_STAGE]))
-        self.assertIn("[soft breathy exhalation]", seg["text_tagged"])
+            "[soft breathy exhalation]" + IT.INTERJECTION_TONE_TAG), seg["text_tagged"])
         self.assertEqual(VT.strip_tags(seg["text_tagged"]), plain)
+
+    def test_translated_intimate_segment_gets_intimate_tags_overriding_ordinary_tone(self):
+        plain = "んっ……だめです、そんなに近くに来られたら……"
+        emo = {"arousal": 0.7, "intensity": 0.7, "phonation": "soft",
+               "voice_tags": [{"tag": "[shy, hesitant]", "pos": 0, "kind": "tone"}]}
+        with mock.patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1", "ALBION_VOICE_CAPTION": "1",
+                                          "ALBION_VOICE_EMOJI": "0"}):
+            svc = B.PrepareService(None)
+            req = B.PrepareRequest("s_tr", 1, "u1", "albion", (0, 14), "嗯……不行，靠得这么近……",
+                                   raw_text="嗯……不行，靠得这么近……")
+            seg = dict(svc._ready(req, [plain], 0.0, True, [emo]).ja_segments[0])
+        self.assertTrue(seg.get("intimate"))
+        self.assertIn("text_tagged", seg)
+        self.assertNotIn("[shy, hesitant]", seg["text_tagged"])
+        self.assertIn(IT.STRONG_ANCHOR_TONE_TAG, seg["text_tagged"])
+        self.assertIn("[soft nasal moan]", seg["text_tagged"])
+        self.assertEqual(VT.strip_tags(seg["text_tagged"]), plain)
+
+
+class SameTurnIntimateContinuationTest(unittest.TestCase):
+    """同一条回复内的亲密续判 + 中文前文识别 + 日常回复隔离。"""
+
+    def setUp(self):
+        B._last_intimate_at = None
+
+    def tearDown(self):
+        B._last_intimate_at = None
+
+    def test_ctx_family_recognizes_chinese_intimate_moans_only(self):
+        self.assertEqual(B._ctx_family("哈啊……！"), B.INTIMATE_FAMILY)
+        self.assertEqual(B._ctx_family("啊嗯……轻一点……"), B.INTIMATE_FAMILY)
+        # 日常中文前文（含普通「嗯，」「哈哈」「呜……哭戏」）绝不判成亲密
+        for daily_ctx in (
+            "嗯，我明白了。",
+            "啊，那太好了！",
+            "哈哈，真有意思。",
+            "呜……对不起，茶杯摔碎了……",
+            "指挥官，头靠在胳膊上了呢。",
+        ):
+            with self.subTest(daily_ctx=daily_ctx):
+                self.assertNotEqual(B._ctx_family(daily_ctx), B.INTIMATE_FAMILY)
+
+    def test_four_segment_intimate_reply_stays_intimate_and_tagged_throughout(self):
+        # 抽象改写的四段亲密回复（类似 I06 结构：首段短喘 + 两段无拟声台词 + 末段拟声）
+        units = [
+            ("哈啊……！", "はぁ……！",
+             {"arousal": 0.7, "intensity": 0.7, "valence": 0.1, "phonation": "breathy",
+              "voice_tags": [{"tag": "[surprised, breathy]", "pos": 0, "kind": "tone"}]}),
+            ("指、指挥官……怎么又……", "し、指揮官……どうしてまた……",
+             {"arousal": 0.4, "intensity": 0.4, "valence": -0.25, "phonation": "soft",
+              "voice_tags": [{"tag": "[shy, hesitant]", "pos": 0, "kind": "tone"}]}),
+            ("身上……一下子又热起来了……", "体の中……急にまた熱くなって……",
+             {"arousal": 0.65, "intensity": 0.65, "valence": 0.1, "phonation": "soft",
+              "voice_tags": [{"tag": "[flustered, hesitant]", "pos": 0, "kind": "tone"}]}),
+            ("嗯……您也太折腾人了吧……", "ん……指揮官、もう加減してくださいよ……",
+             {"arousal": 0.7, "intensity": 0.7, "valence": 0.1, "phonation": "breathy"}),
+        ]
+        env = {"ALBION_TTS_ENGINE": "v5", "ALBION_VOICE_TAGS": "1",
+               "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "1"}
+        with mock.patch.dict(os.environ, env):
+            svc = B.PrepareService(None)
+            prefix = ""
+            segs = []
+            for idx, (zh, ja, emo) in enumerate(units):
+                req = B.PrepareRequest("s_int", 1, f"u{idx}", "albion", (0, len(zh)), zh,
+                                       context_before=prefix, raw_text=zh, source_prefix=prefix)
+                seg = dict(svc._ready(req, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
+                segs.append(seg)
+                prefix += zh + "\n"
+
+        for idx, seg in enumerate(segs):
+            with self.subTest(idx=idx):
+                self.assertTrue(seg.get("intimate"), f"第 {idx} 段掉出了亲密态: {seg}")
+                self.assertNotIn("voice_caption", seg, "亲密段不得被日常 voice_caption 覆盖")
+                self.assertIn("text_tagged", seg, "v5 中译日亲密段必须产出 text_tagged")
+                self.assertEqual(VT.strip_tags(seg["text_tagged"]), seg["text"])
+                self.assertEqual((seg.get("emotion") or {}).get("phonation"), "breathy")
+        # 首段纯短拟声走前置声音 + [breathy, trembling]
+        self.assertTrue(segs[0]["text_tagged"].startswith(
+            "[soft breathy exhalation]" + IT.INTERJECTION_TONE_TAG), segs[0]["text_tagged"])
+
+    def test_daily_reply_after_intimate_is_not_pulled_into_intimate(self):
+        env = {"ALBION_TTS_ENGINE": "v5", "ALBION_VOICE_TAGS": "1",
+               "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "0"}
+        with mock.patch.dict(os.environ, env):
+            svc = B.PrepareService(None)
+            # 先跑一条亲密回复（同会话 gen=1，同时刷新 _last_intimate_at 跨轮窗口）
+            req_i = B.PrepareRequest("s_mix", 1, "i0", "albion", (0, 5), "哈啊……！", raw_text="哈啊……！")
+            seg_i = dict(svc._ready(req_i, ["はぁ……！"], 0.0, True,
+                                    [{"arousal": 0.7, "intensity": 0.7, "phonation": "breathy"}]).ja_segments[0])
+            self.assertTrue(seg_i.get("intimate"))
+
+            # 紧接着新一条日常回复（gen=2，无亲密前文）：soft / sad / neutral 都不得被拉进亲密
+            daily_units = [
+                ("指挥官，头靠在胳膊上了呢。", "指揮官、頭を腕にのせていますね。",
+                 {"arousal": 0.25, "intensity": 0.3, "valence": 0.1, "phonation": "soft"}),
+                ("别趴在桌上睡，肩上要着凉的。", "机に突っ伏して寝ないでくださいね、肩が冷えますよ。",
+                 {"arousal": 0.3, "intensity": 0.35, "valence": 0.2, "phonation": "voiced"}),
+            ]
+            prefix = ""
+            for idx, (zh, ja, emo) in enumerate(daily_units):
+                req_d = B.PrepareRequest("s_mix", 2, f"d{idx}", "albion", (0, len(zh)), zh,
+                                         context_before=prefix, raw_text=zh, source_prefix=prefix)
+                seg_d = dict(svc._ready(req_d, [ja], 0.0, True, [dict(emo)]).ja_segments[0])
+                self.assertFalse(seg_d.get("intimate"), f"日常回复第 {idx} 段被误拉进亲密: {seg_d}")
+                self.assertIn("voice_caption", seg_d)
+                prefix += zh + "\n"
+
+    def test_same_turn_scene_switch_breaks_intimate_continuation(self):
+        env = {"ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "0"}
+        with mock.patch.dict(os.environ, env):
+            svc = B.PrepareService(None)
+            r0 = B.PrepareRequest("s_sw", 1, "u0", "albion", (0, 5), "哈啊……！", raw_text="哈啊……！")
+            svc._ready(r0, ["はぁ……！"], 0.0, True,
+                       [{"arousal": 0.7, "intensity": 0.7, "phonation": "breathy"}])
+            # 切到明确生气（高唤醒负效价）→ 不继承亲密
+            r1 = B.PrepareRequest("s_sw", 1, "u1", "albion", (0, 8), "别闹了，认真一点。",
+                                  raw_text="别闹了，认真一点。", source_prefix="哈啊……！\n")
+            seg1 = dict(svc._ready(r1, ["もう、真面目にしてください。"], 0.0, True,
+                                   [{"arousal": 0.8, "intensity": 0.8, "valence": -0.6,
+                                     "phonation": "voiced"}]).ja_segments[0])
+            self.assertFalse(seg1.get("intimate"))
+            self.assertIn("voice_caption", seg1)
 
 
 if __name__ == "__main__":

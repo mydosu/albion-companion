@@ -15,6 +15,7 @@
 """
 import re
 
+import scene_plan as SP
 import voice_tags
 
 # 没有 ACT 阶段、只是走了亲密锚时用的中性阶段。
@@ -28,6 +29,10 @@ STAGE_TONE_TAGS = {
     "peak": "[panting, breathy]",         # 高潮：偏喘
     "after": "[relaxed, breathy]",        # 余韵：放松
 }
+# 无 ACT 阶段但走了强亲密锚（anchor_tier="strong"）时的语气标签（tags.csv 一级词）。
+STRONG_ANCHOR_TONE_TAG = "[breathless, breathy]"
+# 纯短拟声段（如「はぁ……」「あっ……」且无明确阶段或稳态）用的更喘语气标签（tags.csv 一级词）。
+INTERJECTION_TONE_TAG = "[breathy, trembling]"
 
 # 阶段 → 整句音域标签（只有弱阶段压成耳语；其余阶段不加）。
 STAGE_RANGE_TAGS = {
@@ -46,10 +51,21 @@ MOAN_RULES = (
 _MOAN_RES = tuple((re.compile(p), tag) for p, tag in MOAN_RULES)
 
 
+def _explicit_stage(stage):
+    """返回合法的显式阶段名；空/非法返回 None。"""
+    s = (stage or "").strip().lower()
+    return s if s in STAGE_TONE_TAGS else None
+
+
 def normalize_stage(stage):
     """非法 / 空阶段落到 `DEFAULT_STAGE`（与 bridge_v2 把非法 ACT 值当没写同口径）。"""
-    s = (stage or "").strip().lower()
-    return s if s in STAGE_TONE_TAGS else DEFAULT_STAGE
+    return _explicit_stage(stage) or DEFAULT_STAGE
+
+
+def is_short_interjection(plain):
+    """纯短拟声段（如「はぁ……」「あっ……」）：几乎没有台词正文且命中拟声规则。"""
+    return (bool(plain) and voice_tags.spoken_len(plain) > 0
+            and SP._is_interjection(plain) and bool(moan_spans(plain)))
 
 
 def _before_is_boundary(text, start):
@@ -96,28 +112,48 @@ def moan_tags(plain):
             for _word, pos, tag in moan_spans(plain)]
 
 
-def onset_tags(plain, stage=None):
-    """句首语气标签 +（弱阶段的）整句音域标签；没有可念的字就不出。"""
+def onset_tags(plain, stage=None, *, anchor_tier=None):
+    """句首语气标签 +（弱阶段的）整句音域标签；没有可念的字就不出。
+
+    * 显式 ACT 阶段优先按 `STAGE_TONE_TAGS`；
+    * 纯短拟声段（如「はぁ……」，未给显式阶段或仅稳态）不用偏柔的 `[gentle, breathy]`，
+      改用 `INTERJECTION_TONE_TAG`（`[breathy, trembling]`）；
+    * 未给显式 ACT 阶段但走了强亲密锚（`anchor_tier="strong"`）时用 `STRONG_ANCHOR_TONE_TAG`
+      （`[breathless, breathy]`），不一律落回 steady。
+    """
     if not plain or voice_tags.spoken_len(plain) <= 0:
         return []
-    stage = normalize_stage(stage)
-    tags = [{"tag": STAGE_TONE_TAGS[stage], "pos": 0, "kind": "tone"}]
-    pair = STAGE_RANGE_TAGS.get(stage)
+    explicit = _explicit_stage(stage)
+    short_ono = is_short_interjection(plain)
+    if short_ono and (explicit is None or explicit == DEFAULT_STAGE):
+        tone = INTERJECTION_TONE_TAG
+    elif explicit is None and anchor_tier == "strong":
+        tone = STRONG_ANCHOR_TONE_TAG
+    else:
+        tone = STAGE_TONE_TAGS[explicit or DEFAULT_STAGE]
+    tags = [{"tag": tone, "pos": 0, "kind": "tone"}]
+    pair = STAGE_RANGE_TAGS.get(explicit or DEFAULT_STAGE)
     if pair:
         tags.append({"tag": pair[0], "pos": 0,
                      "end": voice_tags.spoken_len(plain), "kind": "range"})
     return tags
 
 
-def tags_for(plain, stage=None):
+def tags_for(plain, stage=None, *, anchor_tier=None):
     """亲密句的全部标签：句首语气/音域 + 句中拟声词声音标签。
 
-    不裁剪——上限交给 `voice_tags.cap_tags()`（`voice_tags.join` 内调用）。
+    纯短拟声段（如「はぁ……」）把句首声音标签放在语气标签之前（`[sound][tone]はぁ……`），
+    贴合 v5 亲密语料习惯。不裁剪——上限交给 `voice_tags.cap_tags()`（`voice_tags.join` 内调用）。
     """
     if not plain:
         return []
-    out = onset_tags(plain, stage)
-    if not out:
+    onset = onset_tags(plain, stage, anchor_tier=anchor_tier)
+    if not onset:
         return []
-    out.extend(moan_tags(plain))
-    return out
+    moans = moan_tags(plain)
+    if is_short_interjection(plain) and moans:
+        lead_sounds = [t for t in moans if t["pos"] == 0]
+        rest_sounds = [t for t in moans if t["pos"] != 0]
+        if lead_sounds:
+            return lead_sounds + onset + rest_sounds
+    return onset + moans

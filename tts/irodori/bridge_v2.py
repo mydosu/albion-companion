@@ -15,6 +15,7 @@
 源句乱序完成后按原顺序组装，任一句空译或失败都不能静默丢句。
 """
 import asyncio
+import inspect
 import os
 import re
 import sys
@@ -413,9 +414,37 @@ def _prior_text(req):
     return ctx + sp
 
 
+# 中文前文亲密叹词（给 `_ctx_family` 认中文前文用）：刻意只收日常回复极少出现的组合，
+# 排除日常「嗯，」「啊，」「哈哈」「呼……」「呜……（哭戏）」，避免日常句被拉进亲密。
+_ZH_CTX_MOAN = re.compile(r"(?:哈啊|啊嗯|嗯啊|啊啊|嗯嗯|唔嗯|——唔)")
+
+
 def _ctx_family(context_before):
-    """前文的句面族（与 `planned_family` 同一口径，只看关键词表）。"""
-    return SP.STYLE_FAMILY.get(SP._match(context_before or "") or "calm", "neutral")
+    """前文的句面族（日语走关键词表；中文额外认明确亲密叹词 `_ZH_CTX_MOAN`）。"""
+    ctx = context_before or ""
+    fam = SP.STYLE_FAMILY.get(SP._match(ctx) or "calm", "neutral")
+    if fam == "neutral" and _ZH_CTX_MOAN.search(ctx):
+        return INTIMATE_FAMILY
+    return fam
+
+
+def _has_scene_switch(emo, ja_text, zh_text):
+    """本句有没有明确换戏信号（真哭/快哭、愤怒高唤醒负效价、当前句显式切到愤怒 ACT）。"""
+    if (voice_caption.sob_of(zh_text, ja_text)
+            or voice_caption.paren_cry(zh_text) == "cry"
+            or voice_caption.cry_cue(zh_text)):
+        return True
+    if isinstance(emo, dict):
+        va = emo.get("valence")
+        ar = emo.get("arousal")
+        if (isinstance(va, (int, float)) and not isinstance(va, bool)
+                and isinstance(ar, (int, float)) and not isinstance(ar, bool)
+                and va <= -0.35 and ar >= 0.6):
+            return True
+    act_emo = voice_caption.last_act_emotion(zh_text or "")
+    if act_emo and act_emo[0] == "angry":
+        return True
+    return False
 
 
 # 跨轮兜底（2026-11-09，补 02 号那种「本轮第一句、只有拟声」）：9885 现在不发前文，
@@ -456,7 +485,7 @@ def act_intimate_stage(text):
     return v if v in INTIMATE_STAGES else None
 
 
-def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before=""):
+def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before="", *, same_turn_intimate=False):
     """族=intimate 时的码本锚决定。返回 dict 或 None（None = 照旧走自由描述）。
 
     返回 `{"family", "caption", "cfg", "tier", "hint", "why"}`：
@@ -475,6 +504,11 @@ def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before=""):
         句面读不出族、`_is_interjection` 也判不过，可它确实是亲密对话的一部分；
       * 没有拟声、句面 `SP._match` 读不出（None）、而 `planned_family` 是 bright 的句子，
         也按 `_hint_tier(emo)` 定档走锚（`why="recent+bright"` / `"ctx+bright"`）。
+    2026-12-18 同条回复续判（`same_turn_intimate` 或 `ctx_intimate`）：
+      * 仅限**同一条回复内**已进亲密（按 `(session_id, generation)` 记录或本轮前文含亲密线索）：
+        后续无明确换戏信号、`style is None` 的子段（含 phonation soft / shy / sad）继承亲密锚
+        （`why="turn+cont"` / `"ctx+cont"`），不再掉回日常 `voice_caption`；
+      * 跨轮 30 分钟窗口 `_intimate_recent()` 条件**不放宽**，不把日常回复拉进亲密。
     窗口**外**的行为保持不变：句面亲密照旧走锚，其余一律 None（还是自由描述）。
     """
     global _last_intimate_at
@@ -503,14 +537,23 @@ def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before=""):
     hits = moan_cues(ja_text, zh_text)
     style = SP._match(ja_text or "")
     ctx_intimate = _ctx_family(context_before) == INTIMATE_FAMILY
+    turn_intimate = bool(same_turn_intimate) or ctx_intimate
     if SP.STYLE_FAMILY.get(style or "calm") == INTIMATE_FAMILY:
         why = ("moan:%s" % "/".join(hits)) if hits else "hint:%s" % _hint_tier(emo)
-    elif ctx_intimate or _intimate_recent():
-        near = "ctx" if ctx_intimate else "recent"
+    elif turn_intimate:
+        near = "ctx" if ctx_intimate else "turn"
         if hits:
-            why = "%s+moan:%s" % (near, "/".join(hits))        # 刚才在亲密：有声就能认亲
+            why = "%s+moan:%s" % (near, "/".join(hits))        # 本条回复已在亲密：有声直接强锚
+        elif style is None and not _has_scene_switch(emo, ja_text, zh_text):
+            why = "%s+cont" % near                            # 同条回复无换戏信号且 style=None：续亲密
+        else:
+            return None
+    elif _intimate_recent():
+        # 跨轮 30 分钟窗口条件不放宽：只认 hits 或 (style is None and bright)
+        if hits:
+            why = "recent+moan:%s" % "/".join(hits)
         elif style is None and planned_family(emo, ja_text) == "bright":
-            why = "%s+bright" % near                          # 带台词、句面读不出族的亲密句
+            why = "recent+bright"
         else:
             return None
     else:
@@ -518,12 +561,19 @@ def intimate_codebook_anchor(emo, ja_text, zh_text="", context_before=""):
     tier = "strong" if hits else _hint_tier(emo)
     ladder = emotion_codebook.ladder(INTIMATE_FAMILY)
     _last_intimate_at = time.monotonic()      # 走了锚就续期（哪条分支都算，2026-11-09）
+    if hits:
+        hint = dict(INTIMATE_STRONG_HINT)
+    elif why.endswith("+cont"):
+        # 同条回复续亲密但无拟声：把发声方式设为 breathy，让规划器保持 intimate 族而不掉回 sad/neutral
+        hint = {"phonation": "breathy"}
+    else:
+        hint = None
     return {
         "family": INTIMATE_FAMILY,
         "caption": ladder[1] if tier == "strong" else ladder[0],
         "cfg": emotion_codebook.cfg_of(INTIMATE_FAMILY),
         "tier": tier,
-        "hint": dict(INTIMATE_STRONG_HINT) if hits else None,
+        "hint": hint,
         "why": why,
     }
 
@@ -714,6 +764,30 @@ DEFAULT_SESSION_WINDOW = max(2, _env_int("ALBION_SESSION_WINDOW", PREFETCH_DEPTH
 DEFAULT_MAX_IN_FLIGHT = max(2, _env_int("ALBION_TRANSLATE_IN_FLIGHT", PREFETCH_DEPTH))
 
 
+def _accepts_context(fn) -> bool:
+    """检查翻译函数是否接受 `context` 关键字参数（兼容只收 1 个位置参数的老测试桩）。"""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    params = sig.parameters
+    if "context" in params:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _call_translate_ex(fn, seg: str, context: str = ""):
+    """调用 `translate_ex`，在提供 `context_before` 且目标函数支持时透传 `context`。"""
+    ctx = (context or "").strip()
+    if ctx and _accepts_context(fn):
+        try:
+            return fn(seg, context=ctx)
+        except TypeError:
+            if not getattr(fn, "side_effect", None):
+                raise
+    return fn(seg)
+
+
 class PrepareService:
     """全局最多 `max_in_flight` 个源句翻译在途；每会话最多 `session_window` 个单元有人等待。"""
 
@@ -739,6 +813,9 @@ class PrepareService:
         self.session_window = session_window
         # 阶段 3d：句末非语言 emoji 的**每条回复 1 个**额度（开关默认关，关着时这张表永远是空的）
         self._emoji_budget = voice_caption.EmojiBudget()
+        # 本条回复是否已进亲密（按 (session_id, generation) 有界记录，供同条回复续判，不跨回复污染）
+        self._intimate_turns = {}
+        self._max_intimate_turns = 64
         self._held = {}                                   # session_id -> set((generation, unit_id))
         self._running = {}                                # (session_id, generation, unit_id) -> Task
         self._waiters = {}                                # 同一 unit 当前仍在等待的请求数
@@ -802,7 +879,8 @@ class PrepareService:
                 try:
                     async def once():
                         if self._translate_ex is not None:
-                            ja, emo = (await asyncio.to_thread(self._translate_ex, seg)) or ("", None)
+                            ja, emo = (await asyncio.to_thread(
+                                _call_translate_ex, self._translate_ex, seg, req.context_before)) or ("", None)
                         else:
                             ja, emo = await asyncio.to_thread(self._translate, seg), None
                         return (ja or "").strip(), emo
@@ -932,22 +1010,35 @@ class PrepareService:
         # 长日文子段再切（2026-11-07）：>60 朗读字的子段模型会提前收尾并吞掉最后一句，
         # 在交给 9885 之前切开；emotion/voice_caption 等字段原样复制，sub_index 重编号。
         segs = _split_ja_segments(segs)
-        # 日语直通补标签（2026-12-17，ALBION_VOICE_TAGS=1）：直通句没有翻译腿写进 ja 的标签。
-        #   * 亲密句（ACT 有 intimate 阶段，或本句走了亲密锚）：按阶段 + 拟声词规则出标签
-        #     （`intimate_tags`，每段数量仍交给 `voice_tags.cap_tags()` 裁）；
-        #   * 非亲密直通句：只套声音兜底（ふふ→轻笑、はぁ→叹气），不加语气标签。
+        # 亲密段 + 日语直通补标签（2026-12-17/18，ALBION_VOICE_TAGS=1）：
+        #   * 亲密句（无论直通还是中译日，只要本句走了亲密锚或 ACT 有 intimate 阶段）：
+        #     统一用 `intimate_tags` 按阶段 + 强锚/短拟声规则出标签（覆盖翻译腿的普通语气标签）；
+        #   * 非亲密日语直通句：只套声音兜底（ふふ→轻笑、はぁ→叹气），不加语气标签；
+        #   * 非亲密中译日句：保持 `_split_ja_segments` 里翻译腿写好的 `text_tagged` 不动。
         # 放在 `_split_ja_segments` 之后：切开后的每个子段按自己的文本重算位置，标签不会漂。
-        if passthrough and voice_tags.voice_tags_on():
+        if voice_tags.voice_tags_on():
             stage = act_intimate_stage(_prior_text(req) + src_text)
             for seg in segs:
                 emo_seg = seg.get("emotion") if isinstance(seg.get("emotion"), dict) else {}
-                intimate = bool(seg.get("intimate") or emo_seg.get("intimate_anchor") or stage)
+                anchor_tier = emo_seg.get("intimate_anchor")
+                intimate = bool(seg.get("intimate") or anchor_tier or stage)
                 text = seg.get("text") or ""
-                tags = (intimate_tags.tags_for(text, stage) if intimate
-                        else voice_tags.apply_sound_fallback(text, []))
-                _attach_text_tagged(seg, text, tags)
+                if intimate:
+                    tags = intimate_tags.tags_for(text, stage, anchor_tier=anchor_tier)
+                    _attach_text_tagged(seg, text, tags)
+                elif passthrough:
+                    tags = voice_tags.apply_sound_fallback(text, [])
+                    _attach_text_tagged(seg, text, tags)
         return PrepareResult(unit_id=req.unit_id, status="ready", source_unit_id=req.unit_id,
                              ja_segments=tuple(segs), translated=translated, duration_ms=_ms(t0))
+
+    def _mark_intimate_turn(self, key):
+        self._intimate_turns[key] = True
+        while len(self._intimate_turns) > self._max_intimate_turns:
+            self._intimate_turns.pop(next(iter(self._intimate_turns)))
+
+    def _is_intimate_turn(self, key) -> bool:
+        return key in self._intimate_turns
 
     def _voice_fields(self, req, ja_text, emo, translated=True):
         """阶段 3d：给一个子段加受控声音描述与句末非语言 emoji。返回 `(文本, 附加字段|None)`。
@@ -969,13 +1060,14 @@ class PrepareService:
         """
         caption_on = translated and voice_caption.voice_caption_on()
         emoji_on = voice_caption.voice_emoji_on()
+        v5_engine = tts_engine.engine_name() == "v5"
         # 亲密码本锚**不依赖翻译腿的情绪**（2026-11-10 直出日语）：亲密段由脑直接写日语，
         # 单元走的是日语直通（`translated=False`）。原来 `caption_on` 把整块都关了 ⇒ 直通时
         # 连 `intimate_codebook_anchor` 都不跑，亲密句只能拿自由描述/规划器自己的判断。
         # 这里把两件事拆开：锚看 `ALBION_VOICE_CAPTION` 开关，**自由描述**仍只在真翻译过时写
         # （直通没有情绪标量，写出来几乎全是 neutral 档，会把族/档整片盖掉）。
         anchor_on = voice_caption.voice_caption_on()
-        if not anchor_on and not emoji_on:
+        if not anchor_on and not emoji_on and not v5_engine:
             return ja_text, None
         if not isinstance(emo, dict):
             emo = {}            # 锚要写 hint/intimate_anchor：没有情绪依据时也得有个落点
@@ -983,15 +1075,17 @@ class PrepareService:
         sob = voice_caption.sob_of(zh_text, ja_text)
         extra = {}
         text = ja_text
-        if emoji_on:
+        if emoji_on or v5_engine:
             text, stripped = voice_caption.strip_emoji(text)
             if stripped:
                 print("[voice] unit=%s 剥掉 %d 个不受控 emoji" % (req.unit_id, stripped),
                       flush=True)
-            pick = voice_caption.pick_emoji(req.raw_text, req.speech_text, ja_text, sob=sob)
-            key = (req.session_id, req.generation)
-            if pick and self._emoji_budget.take(key):
-                text = text.rstrip() + pick
+            # v5 未训 emoji（OOV 字节 token 会合成杂音）：只剥不追加；v4.1 照旧追加。
+            if emoji_on and not v5_engine:
+                pick = voice_caption.pick_emoji(req.raw_text, req.speech_text, ja_text, sob=sob)
+                key = (req.session_id, req.generation)
+                if pick and self._emoji_budget.take(key):
+                    text = text.rstrip() + pick
         if anchor_on:
             # 哭腔延续：把本单元之前的中文原文交给 caption（同一段落最后 2 句里有哭就延续）；
             # `ALBION_VOICE_CARRY=0` 或没有前文时与以前逐字段一致。😭 仍只判本句。
@@ -1001,9 +1095,12 @@ class PrepareService:
             # 前文：source_prefix（本单元之前的**全部**原文，一直都有）+ context_before
             # （2026-11-10 起 9885 会发，有界 120 字，是 source_prefix 的尾巴）。
             # `_prior_text` 去重：两条重叠时只留一份，别把同一段前文拼两遍。
+            turn_key = (req.session_id, req.generation)
             anchor = intimate_codebook_anchor(
-                emo, ja_text, zh_text, context_before=_prior_text(req))
+                emo, ja_text, zh_text, context_before=_prior_text(req),
+                same_turn_intimate=self._is_intimate_turn(turn_key))
             if anchor:
+                self._mark_intimate_turn(turn_key)
                 # 亲密句：**不写** `voice_caption`，让规划器的码本锚说了算（见 anchor 的注释）。
                 # 有拟声时同时把提示抬成 breathy + 高强度，规划器才会落到强锚而不是弱锚。
                 if anchor["hint"]:

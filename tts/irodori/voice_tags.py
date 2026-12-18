@@ -51,6 +51,7 @@ SOUND_TAGS = (
     "[sharp gasp]",
     "[quick gasp]",
     "[soft breathy exhale]",
+    "[choked sob]",
 )
 RANGE_TAGS = (
     ("<whisper>", "</whisper>"),
@@ -210,16 +211,14 @@ def prompt_addon() -> str:
     elif slow_pair[0] and slow_pair[1]:
         whisper_rule += f"  - 句尾明显放慢拖长时，可用 {slow_pair[0]} 和 {slow_pair[1]} 包住那一小段。\n"
 
-    cry_rule = "  - "
-    if tearful_tag:
-        cry_rule += f"哭腔标签 {tearful_tag} 只给真的在哭、含泪、声音发抖的内容；"
-    else:
-        cry_rule += "哭腔只给真的在哭、含泪、声音发抖的内容；"
+    cry_toks = [x for x in (shaky_inhale, tearful_tag, sniffle_tag) if x]
+    cry_use = ("用 " + "、".join(cry_toks)) if cry_toks else "用哭腔标签"
+    cry_rule = f"  - 真的在哭、含泪发抖，或强忍眼泪/说好不哭/哽咽不甘心也算哭腔（{cry_use}，不必等嚎哭）；"
     sad_alts = [x for x in (wistful_tag, sigh_tag) if x]
     if sad_alts:
-        cry_rule += "一般的难过、寂寞用 " + " 或 ".join(sad_alts) + "，不要误标哭腔。\n"
+        cry_rule += "一般难过寂寞用 " + " 或 ".join(sad_alts) + "。\n"
     else:
-        cry_rule += "一般的难过、寂寞不要误标哭腔。\n"
+        cry_rule += "一般难过寂寞别用哭腔。\n"
 
     # 示例 1（情绪渐变，自写非哭腔示例）：全部标签动态检查白名单，绝不写死已移除的标签
     if cheerful_tag and flustered_tag and shy_tag:
