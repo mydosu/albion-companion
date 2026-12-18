@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, Response
 
 import cue_scope
 import emotion_codebook
+import intimate_tags
 import scene_plan as SP
 import tts_engine
 import voice_caption
@@ -931,6 +932,20 @@ class PrepareService:
         # 长日文子段再切（2026-11-07）：>60 朗读字的子段模型会提前收尾并吞掉最后一句，
         # 在交给 9885 之前切开；emotion/voice_caption 等字段原样复制，sub_index 重编号。
         segs = _split_ja_segments(segs)
+        # 日语直通补标签（2026-12-17，ALBION_VOICE_TAGS=1）：直通句没有翻译腿写进 ja 的标签。
+        #   * 亲密句（ACT 有 intimate 阶段，或本句走了亲密锚）：按阶段 + 拟声词规则出标签
+        #     （`intimate_tags`，每段数量仍交给 `voice_tags.cap_tags()` 裁）；
+        #   * 非亲密直通句：只套声音兜底（ふふ→轻笑、はぁ→叹气），不加语气标签。
+        # 放在 `_split_ja_segments` 之后：切开后的每个子段按自己的文本重算位置，标签不会漂。
+        if passthrough and voice_tags.voice_tags_on():
+            stage = act_intimate_stage(_prior_text(req) + src_text)
+            for seg in segs:
+                emo_seg = seg.get("emotion") if isinstance(seg.get("emotion"), dict) else {}
+                intimate = bool(seg.get("intimate") or emo_seg.get("intimate_anchor") or stage)
+                text = seg.get("text") or ""
+                tags = (intimate_tags.tags_for(text, stage) if intimate
+                        else voice_tags.apply_sound_fallback(text, []))
+                _attach_text_tagged(seg, text, tags)
         return PrepareResult(unit_id=req.unit_id, status="ready", source_unit_id=req.unit_id,
                              ja_segments=tuple(segs), translated=translated, duration_ms=_ms(t0))
 
