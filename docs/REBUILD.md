@@ -83,6 +83,98 @@ environment JSON 是实际安装状态快照，不保证跨平台按全表 pip �
 STT 当前默认 CPU paraformer，由 `ear/` 独立的 uv 项目管理（Python 3.10 + CPU 版 torch + funasr 等），配三套模型。
 备用 GPT-SoVITS 的完整第三方目录/权重没有随 Git 保存；使用 Denia 时再按其安装文档恢复。
 
+## Irodori v5 环境与权重
+
+Irodori v5 放在独立目录 `tts/irodori-v5/`（整目录在 `.gitignore` 中忽略，不入本仓库），自带 `.git`、`.venv`、基础权重与训练输出；9889 服务复用 `tts/irodori/irodori_serve.py`，当 `ALBION_TTS_ENGINE=v5` 时由 `tts/irodori/start_backend.bat` 自动改用 `tts/irodori-v5/.venv` 启动，并经 `tts/irodori/engine_v5.py` 调用 v5 合成腿。
+
+- 上游仓库：`https://github.com/Aratako/Irodori-TTS`
+- 本机当前提交：`7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1`（`7b511d3`）
+- 本机 `tts/irodori-v5/.venv/` 实测版本：Python `3.12.13`（上游 `.python-version` 为 `3.12`、`pyproject.toml` 要求 `>=3.12`），`torch 2.10.0+cu128`（`torchaudio 2.10.0+cu128`、CUDA `12.8`）
+- 9889 服务实际 import 的第三方包（`.venv` 实测版本）：`torch==2.10.0+cu128`、`fastapi==0.129.2`、`uvicorn==0.41.0`、`soundfile==0.13.1`、`numpy==2.3.5`。其中 `fastapi` 与 `uvicorn` 已由 `tts/irodori-v5/uv.lock`（经 `gradio==6.6.0`）锁定，`soundfile` 与 `numpy` 为 `pyproject.toml` 直接依赖，`uv sync --frozen --extra cu128` 会一并装齐；该 `.venv` 未预装 `pip`，如需单独补装则用 `uv pip install --python .\.venv\Scripts\python.exe fastapi==0.129.2 uvicorn==0.41.0`。
+
+```powershell
+git clone https://github.com/Aratako/Irodori-TTS.git D:\AI\Wife\tts\irodori-v5
+Set-Location D:\AI\Wife\tts\irodori-v5
+git checkout 7b511d3b3dda66a0e66b50e7c20a8e6b4229c8a1
+uv sync --frozen --extra cu128
+```
+
+基础 checkpoint 与 Hugging Face 运行时资产（`tts/irodori-v5/checkpoints/v5-Small/` 按上游 README 来自 Hugging Face [`Aratako/Irodori-TTS-v5-Small`](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)，本机 `.cache` 元信息记录其 HF 提交为 `041d283300abd513046421c706165700e0b2c1dd`）：
+
+| 位置 | 内容 / 来源 | 字节数 | SHA256 |
+|---|---|---:|---|
+| `tts/irodori-v5/checkpoints/v5-Small/model.safetensors` | v5-Small 底模（`Aratako/Irodori-TTS-v5-Small`） | 4,747,968,826 | `2f586748437a555f8d319b4c9b80c17563a50542715a6565ac351022c35ba718` |
+| `tts/irodori-v5/checkpoints/v5-Small/tokenizer/tokenizer_config.json` | 底模分词器配置 | 928 | `f099107fde98d0c2d77a759f0f0212ae941ae2c55251be1f95147e0d0a9dc877` |
+| `tts/irodori-v5/checkpoints/v5-Small/tokenizer/tokenizer.json` | 底模分词器词表 | 6,721,090 | `49db3a9c8fd42d33e573900414a3533867ba50119853cea8efeca9c451b2d785` |
+| `tts/irodori-v5/checkpoints/v5-Small/README.md` | 模型卡片 | 24,314 | `f1eda1c73812d5116e28f0fc3d8ef7a52a64c9d6d931cb8a3919e8b74dbd69d4` |
+| Hugging Face 缓存（`Aratako/Semantic-DACVAE-Japanese-32dim`） | `weights.pth`（DACVAE 编解码器，必需；`irodori_tts/codec.py` 首次运行自动缓存） | 429,620,065 | — |
+| Hugging Face 缓存（`sony/silentcipher`） | 隐形水印模型（可选，`44.1k`；`irodori_tts/watermark.py` 首次运行自动缓存） | — | — |
+
+可用 `hf download Aratako/Irodori-TTS-v5-Small --local-dir D:\AI\Wife\tts\irodori-v5\checkpoints\v5-Small` 拉取底模与分词器并核对上表 SHA256。
+
+阿尔比恩 v5 自训权重（LoRA 第 100 步 + 说话人嵌入第 1250 步，不含底模、`trainer_state.pt`、训练数据及原声）发布在作者私有仓库 Release [`weights-v5-20261218`](https://github.com/mydosu/Albion-Companion-Wife/releases/tag/weights-v5-20261218)：
+
+- Release 附件：`albion-v5-weights-20261218.zip`（`119,394,758` 字节，SHA256 `41ded66a64bedfd3a7ce9925a17f6fb46d1b237e30111f5c8e4828a67191f2b6`）
+- 解压目标：`D:\AI\Wife\tts\irodori-v5\`（包内路径与 `engine_v5.py` / `config/local.env.example` 默认路径一一对应；其余船只仍使用 `tts/ref_audio/<角色>/` 参考音，不挂 LoRA）：
+
+| 解压后路径（相对 `tts/irodori-v5/`） | 字节数 | SHA256 | 说明 |
+|---|---:|---|---|
+| `outputs/albion_lora/checkpoint_0000100/adapter_model.safetensors` | 130,519,770 | `5c9e18e17198197d00edb1b61cd87195236de932e2c57f2e426c2340c2181e14` | LoRA 适配器权重（第 100 步） |
+| `outputs/albion_lora/checkpoint_0000100/adapter_config.json` | 1,202 | `5145b7af23a0495e2317ff05881eeeb41ee911be8d0d6d93de7a099e632acbad` | PEFT LoRA 配置 |
+| `outputs/albion_lora/checkpoint_0000100/config.json` | 5,120 | `b187de5b7b2b09c6df6366fa2dee281871e0df641d7875ad4296cad3c7934c12` | 训练超参配置 |
+| `outputs/albion_lora/checkpoint_0000100/irodori_lora_metadata.json` | 152 | `5f3bd63f0324626cb1a3c2e1f224422d9bcb62dc7a3460b39c19c1627ae31803` | 底模来源元信息 |
+| `outputs/albion_lora/checkpoint_0000100/README.md` | 5,074 | `514a54fd4623edc63a2156865a2f5c32eb8a32a22caf57c2d08cbc1b70fe4c90` | PEFT 默认卡片 |
+| `outputs/albion_si/checkpoint_0001250.speaker.safetensors` | 49,264 | `d1b1c9ecd574ee7860b0e25680da7c45c985d1367966b52a7be225e0c677d240` | Speaker Inversion 嵌入（第 1250 步） |
+
+```powershell
+gh release download weights-v5-20261218 -R mydosu/Albion-Companion-Wife -D D:\AI\Wife\.local\downloads\weights-v5
+Expand-Archive -Path D:\AI\Wife\.local\downloads\weights-v5\albion-v5-weights-20261218.zip -DestinationPath D:\AI\Wife\tts\irodori-v5 -Force
+```
+
+`config/local.env` 中与 v5 相关的配置项（均无密钥；除前两行开关外，其余不写即用代码默认定稿值）：
+
+```ini
+ALBION_TTS_ENGINE=v5
+ALBION_VOICE_TAGS=1
+# ALBION_IRODORI_V5=D:\AI\Wife\tts\irodori-v5
+# ALBION_V5_CHECKPOINT=checkpoints/v5-Small/model.safetensors
+# ALBION_V5_LORA=outputs/albion_lora/checkpoint_0000100
+# ALBION_V5_EMBED=outputs/albion_si/checkpoint_0001250.speaker.safetensors
+# ALBION_V5_CFG_TEXT=5
+# ALBION_V5_CFG_TAG=5
+# ALBION_V5_CFG_SPEAKER=5
+# ALBION_V5_CFG_STYLE=5
+# ALBION_V5_STEPS=40
+# ALBION_V5_DURATION_SCALE=1.0
+# ALBION_V5_CODEC_DEVICE=cuda
+# ALBION_V5_CODEC_PRECISION=bf16
+# ALBION_JA_SEG_MAX=
+```
+
+- **切换与切回**：切换 v5 时在 `config/local.env` 设 `ALBION_TTS_ENGINE=v5`、`ALBION_VOICE_TAGS=1`；切回 v4.1 时改回 `ALBION_TTS_ENGINE=irodori`（或 `v4`），并将 `ALBION_VOICE_TAGS` 改为 `0` 或注释。改完后先停掉现有 9889 / 9881 / 9885 进程（及可能停在 `pause` 的外层 `cmd`），再按 `AGENTS.md` 规定的 WMI 无窗口方式重启这三项（禁止 `start /min` 或裸 `cmd`）：
+
+```powershell
+foreach ($item in @(
+  @{ Bat = 'D:\AI\Wife\tts\irodori\start_backend.bat'; Log = 'D:\AI\Wife\logs\irodori.log' },
+  @{ Bat = 'D:\AI\Wife\tts\irodori\start_bridge.bat';  Log = 'D:\AI\Wife\logs\tts_bridge.log' },
+  @{ Bat = 'D:\AI\Wife\tts\stream\start_stream.bat';   Log = 'D:\AI\Wife\logs\stream.log' }
+)) {
+  $cmd = "powershell -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File D:\AI\Wife\launch\silent_run.ps1 -Bat `"$($item.Bat)`" -Log `"$($item.Log)`""
+  Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
+}
+```
+
+- **显存**：v5 整卡峰值约 `5.7–6.4 GB`（`engine_v5.py` 每句渲完会调用 `torch.cuda.empty_cache()` 还回缓存）。
+- **验收**：
+  - 查看 `logs/irodori.log` 确认启动日志出现：`[irodori] 引擎=v5（v5 目录 ...；ALBION_IRODORI_V5 可改）`、`[irodori] 引擎=v5 船: ...`、`[irodori/v5] 引擎=v5 模型常驻 ...` 及 `[irodori] 预热完成 ...`，且 `GET http://127.0.0.1:9889/health` 返回 `"engine": "v5"`。
+  - 运行离线单测（不占显卡、不连外网）：
+
+```powershell
+Set-Location D:\AI\Wife
+& .\tts\irodori-v5\.venv\Scripts\python.exe -B -m unittest tests.tts.test_v5_engine_switch
+& .\tts\irodori\.venv\Scripts\python.exe -B -m unittest tests.tts.test_v5_engine_switch tests.tts.test_voice_tags tests.tts.test_intimate_tags tests.tts.test_v5_tune_rules
+```
+
 ## WSL 脑与私人配置
 
 **2026-10-14 更正：WSL 上现在跑的是 Pi 版脑**（`/root/albion-pi/`，宿主 :8650），2026-10-07 起就是它；
