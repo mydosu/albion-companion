@@ -489,6 +489,98 @@ class BridgeEndToEndAndExclusionsTest(unittest.TestCase):
         self.assertEqual(ja, "はい、指揮官。")
         self.assertIsNone(emo)
 
+    def test_to_japanese_ex_voice_tags_param_skips_prompt_and_keeps_default(self):
+        seen_prompts = []
+
+        def fake_ask(key, text, model, endpoint=None, prompt=None):
+            seen_prompts.append(prompt)
+            return '{"ja":"はい、指揮官。","arousal":0.3,"phonation":"voiced"}'
+
+        with patch.dict(os.environ, {"TTS_BRAIN_ROUTE": "0", "ALBION_VOICE_TAGS": "1"}):
+            bridge.reset_brain_route()
+            with patch.object(bridge, "TRANSLATE_BACKEND", "codex"), \
+                    patch.object(bridge, "EMOTION_HINT", True), \
+                    patch.object(bridge, "_cc_keys", return_value=["k"]), \
+                    patch.object(bridge, "ask_brain", return_value=""), \
+                    patch.object(bridge, "_ask", side_effect=fake_ask):
+                ja_skip, emo_skip = bridge.to_japanese_ex("好的，指挥官。", voice_tags=False)
+                ja_def, _ = bridge.to_japanese_ex("好的，指挥官。")
+
+        self.assertEqual(ja_skip, "はい、指揮官。")
+        self.assertEqual(ja_def, "はい、指揮官。")
+        self.assertNotIn("voice_tags", emo_skip)
+        self.assertNotIn("[calm, composed]", seen_prompts[0])
+        self.assertIn("[calm, composed]", seen_prompts[1])
+
+    def test_translate_call_timing_log_fields_without_raw_text(self):
+        import json as _json
+
+        zh = "测试秘密源文绝对不能落盘。"
+        ja_raw = '{"ja":"これはテストの秘密訳文です。","arousal":0.3,"phonation":"voiced"}'
+        calls = [("", "TimeoutError"), (ja_raw, "")]
+
+        buf = io.StringIO()
+        with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}), \
+                patch.object(bridge, "TRANSLATE_BACKEND", "api"), \
+                patch.object(bridge, "EMOTION_HINT", True), \
+                patch.object(bridge, "_translate_key", return_value=""), \
+                patch.object(bridge, "MAGPIE_FALLBACK_MODEL", "group/ds-fb"), \
+                patch.object(bridge, "_magpie_down_until", 0.0), \
+                patch.object(bridge, "_magpie_fb_down_until", 0.0), \
+                patch.object(bridge, "brain_route", return_value={"provider": "magpie", "model": "test/pri"}), \
+                patch.object(bridge, "_magpie_once", side_effect=calls):
+            with contextlib.redirect_stdout(buf):
+                ja, _ = bridge.to_japanese_ex(zh, unit_id="u42")
+        self.assertEqual(ja, "これはテストの秘密訳文です。")
+
+        log_lines = [l for l in buf.getvalue().splitlines() if "[translate-call]" in l]
+        self.assertEqual(len(log_lines), 2)
+        for line in log_lines:
+            self.assertIn("unit=u42", line)
+            self.assertIn("voice_tags=1", line)
+            self.assertIn("ms=", line)
+            self.assertIn("out_chars=", line)
+            self.assertNotIn("秘密源文", line)
+            self.assertNotIn("秘密訳文", line)
+        self.assertIn("leg=magpie_primary", log_lines[0])
+        self.assertIn("model=test/pri", log_lines[0])
+        self.assertIn("out_chars=0", log_lines[0])
+        self.assertIn("leg=magpie_fallback", log_lines[1])
+        self.assertIn("model=group/ds-fb", log_lines[1])
+        self.assertIn(f"out_chars={len(ja_raw)}", log_lines[1])
+
+        # 再测 voice_tags=False 走 _ask_chat 时日志记 voice_tags=0
+        chat_body = _json.dumps({"choices": [{"message": {"content": ja_raw}}]}).encode("utf-8")
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return chat_body
+
+        buf2 = io.StringIO()
+        with patch.dict(os.environ, {"ALBION_VOICE_TAGS": "1"}), \
+                patch.object(bridge, "TRANSLATE_BACKEND", "api"), \
+                patch.object(bridge, "TRANSLATE_API_STYLE", "chat"), \
+                patch.object(bridge, "EMOTION_HINT", True), \
+                patch.object(bridge, "_translate_key", return_value="k"), \
+                patch.object(bridge, "ask_brain", return_value=""), \
+                patch.object(bridge.urllib.request, "urlopen", return_value=_FakeResp()):
+            with contextlib.redirect_stdout(buf2):
+                bridge.to_japanese_ex(zh, voice_tags=False, unit_id="u99")
+        chat_lines = [l for l in buf2.getvalue().splitlines() if "[translate-call]" in l]
+        self.assertEqual(len(chat_lines), 1)
+        self.assertIn("unit=u99", chat_lines[0])
+        self.assertIn("leg=chat", chat_lines[0])
+        self.assertIn("voice_tags=0", chat_lines[0])
+        self.assertIn(f"out_chars={len(ja_raw)}", chat_lines[0])
+        self.assertNotIn("秘密源文", chat_lines[0])
+        self.assertNotIn("秘密訳文", chat_lines[0])
+
 
 class SoundFallbackTest(unittest.TestCase):
     def test_adds_giggle_and_sigh_at_start_or_after_punct(self):

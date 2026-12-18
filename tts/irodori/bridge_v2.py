@@ -422,13 +422,20 @@ _ZH_CTX_MOAN_STRONG = re.compile(r"(?:啊嗯|嗯啊)")
 _ZH_CTX_YAWN = re.compile(r"哈欠|好困|真困|犯困|打瞌睡|困死了")
 
 
+def _has_zh_intimate_moan(text) -> bool:
+    """明确中文亲密叹词（与 `_ctx_family` 共用，带打哈欠/犯困排除）。"""
+    t = text or ""
+    if not _ZH_CTX_MOAN.search(t):
+        return False
+    return not (_ZH_CTX_YAWN.search(t) and not _ZH_CTX_MOAN_STRONG.search(t))
+
+
 def _ctx_family(context_before):
     """前文的句面族（日语走关键词表；中文额外认明确亲密叹词 `_ZH_CTX_MOAN`）。"""
     ctx = context_before or ""
     fam = SP.STYLE_FAMILY.get(SP._match(ctx) or "calm", "neutral")
-    if fam == "neutral" and _ZH_CTX_MOAN.search(ctx):
-        if not (_ZH_CTX_YAWN.search(ctx) and not _ZH_CTX_MOAN_STRONG.search(ctx)):
-            return INTIMATE_FAMILY
+    if fam == "neutral" and _has_zh_intimate_moan(ctx):
+        return INTIMATE_FAMILY
     return fam
 
 
@@ -768,24 +775,33 @@ DEFAULT_SESSION_WINDOW = max(2, _env_int("ALBION_SESSION_WINDOW", PREFETCH_DEPTH
 DEFAULT_MAX_IN_FLIGHT = max(2, _env_int("ALBION_TRANSLATE_IN_FLIGHT", PREFETCH_DEPTH))
 
 
-def _accepts_context(fn) -> bool:
-    """检查翻译函数是否接受 `context` 关键字参数（兼容只收 1 个位置参数的老测试桩）。"""
+def _accepts_kw(fn, name: str, *, allow_varkw: bool = False) -> bool:
+    """检查目标函数是否接受指定关键字参数；`allow_varkw=False` 避免误匹配 Mock(`**kwargs`)。"""
     try:
-        sig = inspect.signature(fn)
+        params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
         return False
-    params = sig.parameters
-    if "context" in params:
+    if name in params:
         return True
-    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    return allow_varkw and any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
-def _call_translate_ex(fn, seg: str, context: str = ""):
-    """调用 `translate_ex`，在提供 `context_before` 且目标函数支持时透传 `context`。"""
+def _accepts_context(fn) -> bool:
+    """检查翻译函数是否接受 `context` 关键字参数（兼容只收 1 个位置参数的老测试桩）。"""
+    return _accepts_kw(fn, "context", allow_varkw=True)
+
+
+def _call_translate_ex(fn, seg: str, context: str = "", *, voice_tags=None, unit_id: str = ""):
+    """调用 `translate_ex`，按参数签名兼容透传 `context` / `voice_tags` / `unit_id`。"""
+    kwargs = {}
     ctx = (context or "").strip()
     if ctx and _accepts_context(fn):
-        return fn(seg, context=ctx)
-    return fn(seg)
+        kwargs["context"] = ctx
+    if voice_tags is not None and _accepts_kw(fn, "voice_tags"):
+        kwargs["voice_tags"] = voice_tags
+    if unit_id and _accepts_kw(fn, "unit_id"):
+        kwargs["unit_id"] = unit_id
+    return fn(seg, **kwargs) if kwargs else fn(seg)
 
 
 class PrepareService:
@@ -864,11 +880,31 @@ class PrepareService:
                 if not held:
                     self._held.pop(req.session_id, None)
 
+    def _is_pre_translate_intimate(self, req: PrepareRequest) -> bool:
+        """翻译前即能判出的亲密单元（宁漏勿多，绝不误伤日常句）。
+
+        只用翻译前已有的证据：ACT `intimate` 阶段、本句/前文中文亲密叹词（`_ZH_CTX_MOAN`）、
+        本条回复已标过的亲密轮状态（`_is_intimate_turn`）。跨轮 30 分钟窗口不用。
+        """
+        src_text = req.raw_text or req.speech_text
+        prior = _prior_text(req)
+        if act_intimate_stage(prior + src_text):
+            return True
+        if _has_scene_switch(None, "", src_text):
+            return False
+        if _has_zh_intimate_moan(src_text):
+            return True
+        if _ctx_family(prior) == INTIMATE_FAMILY:
+            return True
+        return self._is_intimate_turn((req.session_id, req.generation))
+
     async def _translate_unit(self, req: PrepareRequest, t0) -> PrepareResult:
         """源句并行、全局限流、按源序组装。异常不取消工作线程或提前释放全局翻译名额。"""
         lines = pick_speech_slices(req.speech_text)[1]
         text = " ".join(lines)
         segs = split_for_translation(text)
+        # 亲密单元（翻译前即可确认）：`_ready` 会用 `intimate_tags` 覆盖译文标签，跳过标签提示省耗时。
+        vtags_arg = False if self._is_pre_translate_intimate(req) else None
         # 单句**送含标点的原文**（与旧桥 bridge.py:191-203 一致：问号/感叹号影响译文语气）；
         # 多句才逐句送（旧桥同样逐句，只是它会把空译文静默丢掉）。
         inputs = [text] if len(segs) <= 1 else segs
@@ -880,7 +916,8 @@ class PrepareService:
                     async def once():
                         if self._translate_ex is not None:
                             ja, emo = (await asyncio.to_thread(
-                                _call_translate_ex, self._translate_ex, seg, req.context_before)) or ("", None)
+                                _call_translate_ex, self._translate_ex, seg, req.context_before,
+                                voice_tags=vtags_arg, unit_id=req.unit_id)) or ("", None)
                         else:
                             ja, emo = await asyncio.to_thread(self._translate, seg), None
                         return (ja or "").strip(), emo

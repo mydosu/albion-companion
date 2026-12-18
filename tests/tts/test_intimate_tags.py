@@ -401,5 +401,71 @@ class SameTurnIntimateContinuationTest(unittest.TestCase):
             self.assertIn("voice_caption", seg1)
 
 
+class PreTranslateIntimateSkipTagsTest(unittest.TestCase):
+    """翻译前即判出亲密单元并跳过标签提示；日常单元与换戏句保持原状。"""
+
+    def setUp(self):
+        B._last_intimate_at = None
+
+    def tearDown(self):
+        B._last_intimate_at = None
+
+    def test_pre_translate_intimate_skips_voice_tags_while_daily_keeps(self):
+        import asyncio
+        seen = []
+
+        def fake_ex(seg, context="", voice_tags=None, unit_id=""):
+            seen.append({"seg": seg, "voice_tags": voice_tags, "unit_id": unit_id})
+            if "哈啊" in seg or "啊嗯" in seg:
+                return "はぁ……！", {"arousal": 0.7, "intensity": 0.7, "phonation": "breathy"}
+            return "はい、指揮官。", {"arousal": 0.3, "intensity": 0.3, "phonation": "soft"}
+
+        env = {"ALBION_TTS_ENGINE": "v5", "ALBION_VOICE_TAGS": "1",
+               "ALBION_VOICE_CAPTION": "1", "ALBION_VOICE_EMOJI": "0"}
+        with mock.patch.dict(os.environ, env):
+            svc = B.PrepareService(None, translate_ex=fake_ex)
+
+            # 1) ACT intimate 阶段 → 跳过标签提示
+            r_act = B.PrepareRequest(
+                "s1", 1, "u_act", "albion", (0, 12), "指挥官，过来点。",
+                raw_text='<|ACT:{"intimate":"steady"}|>指挥官，过来点。')
+            asyncio.run(svc.prepare(r_act))
+            self.assertIs(seen[-1]["voice_tags"], False)
+            self.assertEqual(seen[-1]["unit_id"], "u_act")
+
+            # 2) 中文亲密拟声 + 同轮后续段（无拟声无 ACT）→ 均跳过标签提示
+            r_moan = B.PrepareRequest("s2", 1, "u_moan", "albion", (0, 5), "哈啊……！", raw_text="哈啊……！")
+            asyncio.run(svc.prepare(r_moan))
+            self.assertIs(seen[-1]["voice_tags"], False)
+
+            r_cont = B.PrepareRequest(
+                "s2", 1, "u_cont", "albion", (5, 16), "怎么突然这样看着我……",
+                context_before="哈啊……！", raw_text="怎么突然这样看着我……", source_prefix="哈啊……！")
+            asyncio.run(svc.prepare(r_cont))
+            self.assertIs(seen[-1]["voice_tags"], False)
+
+            # 3) 亲密轮里显式哭戏换戏信号 → 仍保留标签提示以产出哭腔标签
+            r_cry = B.PrepareRequest(
+                "s2", 1, "u_cry", "albion", (16, 30), "呜……对不起……",
+                context_before="怎么突然这样看着我……", raw_text="（哇地哭了出来）呜……对不起……",
+                source_prefix="哈啊……！\n怎么突然这样看着我……")
+            asyncio.run(svc.prepare(r_cry))
+            self.assertIsNone(seen[-1]["voice_tags"])
+
+            # 4) 日常单元（含普通嗯嗯/哼/犯困哈啊，以及紧接在亲密后的新 gen=2）→ 均不传 voice_tags=False
+            daily_cases = [
+                ("sd0", 1, "d0", "今天的文件已经整理好了。", "今天的文件已经整理好了。"),
+                ("sd1", 1, "d1", "嗯嗯，指挥官说得对……", "嗯嗯，指挥官说得对……"),
+                ("sd2", 1, "d2", "哼，明明约好一起散步的！", "哼，明明约好一起散步的！"),
+                ("sd3", 1, "d3", "已经很晚了……哈啊……好困……", "已经很晚了……哈啊……好困……"),
+                ("s2", 2, "d4", "早安，指挥官。", "早安，指挥官。"),
+            ]
+            for sid, gen, uid, sp_txt, raw_txt in daily_cases:
+                with self.subTest(uid=uid):
+                    req = B.PrepareRequest(sid, gen, uid, "albion", (0, len(sp_txt)), sp_txt, raw_text=raw_txt)
+                    asyncio.run(svc.prepare(req))
+                    self.assertIsNone(seen[-1]["voice_tags"], f"日常单元 {uid} 不得被跳过标签提示")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
