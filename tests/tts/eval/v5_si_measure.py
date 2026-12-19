@@ -75,15 +75,21 @@ def segment_drift(path: Path, seg_seconds: float = SEG_SECONDS) -> dict:
     }
 
 
-def centroids(cam, ref_names, valid_names) -> dict:
+def centroids(cam, ref_names, valid_names, ref_dir: Path = REF_DIR,
+              train_names=None) -> dict:
     """训练原声平均（排除参考音与验证音频）、验证音频平均，以及两者的留一法上限。"""
+    ref_dir = Path(ref_dir)
     excluded = set(ref_names) | set(valid_names)
-    train_files, valid_files = [], []
-    for p in sorted(REF_DIR.glob("*.wav")):
-        if p.name in valid_names:
-            valid_files.append(p)
-        elif p.name not in excluded:
-            train_files.append(p)
+    valid_files = [ref_dir / name for name in valid_names]
+    if train_names is not None:
+        train_files = [ref_dir / name for name in train_names]
+    else:
+        train_files = []
+        for p in sorted(ref_dir.glob("*.wav")):
+            if p.name in valid_names:
+                continue
+            if p.name not in excluded:
+                train_files.append(p)
     emb = {}
     for p in train_files + valid_files:
         emb[p.name] = AB.cam_embed(cam, p)
@@ -125,6 +131,10 @@ def centroids(cam, ref_names, valid_names) -> dict:
     }
 
 
+def _split_csv(value) -> list[str]:
+    return [x.strip() for x in str(value or "").split(",") if x.strip()]
+
+
 def load_probes(out_dir: Path, reuse_dirs, reuse_conds) -> list[dict]:
     """本次渲染的 probe + 复用目录里指定条件的 probe。
 
@@ -160,7 +170,13 @@ def measure(args) -> int:
     print("[si-measure] 加载 CAM++…", flush=True)
     cam, cam_bin = AB.load_campplus()
     t0 = time.time()
-    cents = centroids(cam, data["ref_wavs"], data["ref_excluded_valid"])
+    ref_dir = Path(args.ref_dir or REF_DIR)
+    ref_names = _split_csv(args.ref_wavs) or data["ref_wavs"]
+    valid_names = _split_csv(args.valid_wavs) or data["ref_excluded_valid"]
+    train_names = _split_csv(args.train_wavs) or None
+    data = dict(data, ref_wavs=ref_names, ref_excluded_valid=valid_names)
+    cents = centroids(cam, ref_names, valid_names, ref_dir=ref_dir,
+                      train_names=train_names)
     center_train, center_valid = cents.pop("center_train"), cents.pop("center_valid")
     print("[si-measure] 原声 %d 训练 / %d 验证，用时 %.1fs" % (
         cents["n_train"], cents["n_valid"], time.time() - t0), flush=True)
@@ -214,7 +230,8 @@ def measure(args) -> int:
             if bias_path.is_file() else None)
     metrics = {
         "out_dir": str(out_dir), "cam_bin": cam_bin, **cents,
-        "ref_wavs": data["ref_wavs"], "seeds": sorted({r["seed"] for r in rows}),
+        "ref_dir": str(ref_dir),
+        "ref_wavs": ref_names, "seeds": sorted({r["seed"] for r in rows}),
         "reuse_dirs": [str(Path(d)) for d in args.reuse_dir],
         "reuse_conds": sorted(reuse_conds),
         "conditions": conds, "rows": rows,
@@ -532,6 +549,14 @@ def scene_check(args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(DEFAULT_DATA))
+    ap.add_argument("--ref-dir", default=str(REF_DIR),
+                    help="原声目录（默认 albion）")
+    ap.add_argument("--ref-wavs", default="",
+                    help="覆盖数据文件里的 ref_wavs（逗号分隔）")
+    ap.add_argument("--valid-wavs", default="",
+                    help="覆盖数据文件里的 ref_excluded_valid（逗号分隔，sim_valid 用）")
+    ap.add_argument("--train-wavs", default="",
+                    help="sim_train 用的原声（逗号分隔；默认取目录里除参考音/验证音频外的全部）")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--whisper", default="small")
     ap.add_argument("--skip-asr", action="store_true")

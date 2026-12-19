@@ -6,6 +6,11 @@ manifest writers and the frame checks) but reads the Jinshi labels, which carry 
 Japanese text with no inline tags and whole-sentence style captions. Three clips are held out
 for validation; the labels need no positional text fixes.
 
+``--labels`` can point at ``jinshi_v5_labels_full.json`` (the ear-relabelled v5 set): pass
+``--respect-keep`` to train only the clips whose ``keep`` is true, ``--valid-keys`` to hold
+three other clips out, and ``--dump-labels`` to write the filtered labels next to the new
+manifests. #111 uses that to build ``data/jinshi_v2`` without touching ``data/jinshi``.
+
 Run it with the v5 environment, on the CPU:
 
     set CUDA_VISIBLE_DEVICES=-1
@@ -16,6 +21,7 @@ Run it with the v5 environment, on the CPU:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -37,6 +43,25 @@ def style_captions(clip: str, entry: dict) -> list[str]:
     return AB.style_captions(clip, entry)
 
 
+def select_labels(labels: dict[str, dict], args: argparse.Namespace) -> dict[str, dict]:
+    """Labels to train on: everything, or only the clips the ear pass kept."""
+    if not args.respect_keep:
+        return labels
+    kept = {clip: entry for clip, entry in labels.items() if entry.get("keep")}
+    dropped = sorted(set(labels) - set(kept))
+    if not kept:
+        AB._fail("--respect-keep dropped every clip")
+    if dropped:
+        print(f"--respect-keep drops {len(dropped)} clip(s): {', '.join(dropped)}")
+    return kept
+
+
+def valid_keys(args: argparse.Namespace) -> tuple[str, ...]:
+    """The held-out clips: the CLI list, or the pinned three of the v5 set."""
+    keys = tuple(x.strip() for x in str(args.valid_keys).split(",") if x.strip())
+    return keys or VALID_KEYS
+
+
 def manifest_row(clip: str, text: str, latent_rel: str, num_frames: int, styles: list[str]) -> dict:
     return {
         "text": text,
@@ -49,10 +74,16 @@ def manifest_row(clip: str, text: str, latent_rel: str, num_frames: int, styles:
 
 def prepare(args: argparse.Namespace) -> int:
     normalize_text, _strip = AB.import_upstream()
-    labels = AB.load_labels(args.labels)
+    labels = select_labels(AB.load_labels(args.labels), args)
+    keys = valid_keys(args)
+    if args.dump_labels:
+        args.dump_labels.parent.mkdir(parents=True, exist_ok=True)
+        args.dump_labels.write_text(
+            json.dumps(labels, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        print(f"labels dump: {args.dump_labels} ({len(labels)} entries)")
 
     clips = list(labels)
-    missing_valid = [key for key in VALID_KEYS if key not in labels]
+    missing_valid = [key for key in keys if key not in labels]
     if missing_valid:
         AB._fail(f"validation clips absent from the labels: {missing_valid}")
 
@@ -107,13 +138,13 @@ def prepare(args: argparse.Namespace) -> int:
     if mismatched:
         AB._fail("num_frames disagrees with the clip length: " + "; ".join(mismatched))
 
-    train_rows = [row for row, clip in zip(rows, clips, strict=True) if clip not in VALID_KEYS]
-    valid_rows = [row for row, clip in zip(rows, clips, strict=True) if clip in VALID_KEYS]
+    train_rows = [row for row, clip in zip(rows, clips, strict=True) if clip not in keys]
+    valid_rows = [row for row, clip in zip(rows, clips, strict=True) if clip in keys]
     AB.write_jsonl(args.out_dir / "train.jsonl", train_rows)
     AB.write_jsonl(args.out_dir / "valid.jsonl", valid_rows)
 
     print(f"clips={len(rows)} train={len(train_rows)} valid={len(valid_rows)}")
-    print(f"valid clips: {', '.join(VALID_KEYS)}")
+    print(f"valid clips: {', '.join(keys)}")
     print(f"latents: {latent_dir}")
     print(f"train: {args.out_dir / 'train.jsonl'}")
     print(f"valid: {args.out_dir / 'valid.jsonl'}")
@@ -129,18 +160,19 @@ def prepare(args: argparse.Namespace) -> int:
 def selftest(args: argparse.Namespace) -> int:
     """Check the labels and the written manifests without encoding anything."""
     normalize_text, strip_annotation_tags = AB.import_upstream()
-    labels = AB.load_labels(args.labels)
+    labels = select_labels(AB.load_labels(args.labels), args)
+    keys = valid_keys(args)
     failures: list[str] = []
 
     total_clips = len(labels)
-    if len(VALID_KEYS) != 3:
+    if len(keys) != 3:
         failures.append("expected three validation clips")
-    if len(set(VALID_KEYS)) != 3:
+    if len(set(keys)) != 3:
         failures.append("validation clips are not distinct")
-    missing_valid = [key for key in VALID_KEYS if key not in labels]
+    missing_valid = [key for key in keys if key not in labels]
     if missing_valid:
         failures.append(f"validation clips absent from the labels: {missing_valid}")
-    expected_train = total_clips - len(VALID_KEYS)
+    expected_train = total_clips - len(keys)
 
     train_path = args.out_dir / "train.jsonl"
     valid_path = args.out_dir / "valid.jsonl"
@@ -154,8 +186,8 @@ def selftest(args: argparse.Namespace) -> int:
     valid = AB._read_manifest(valid_path, failures)
     if len(train) != expected_train:
         failures.append(f"train.jsonl has {len(train)} rows, expected {expected_train}")
-    if len(valid) != len(VALID_KEYS):
-        failures.append(f"valid.jsonl has {len(valid)} rows, expected {len(VALID_KEYS)}")
+    if len(valid) != len(keys):
+        failures.append(f"valid.jsonl has {len(valid)} rows, expected {len(keys)}")
 
     clip_of: dict[str, str] = {}
     for row in train + valid:
@@ -165,16 +197,20 @@ def selftest(args: argparse.Namespace) -> int:
         clip_of[clip] = row["latent_path"]
     if len(clip_of) != total_clips:
         failures.append(f"manifests hold {len(clip_of)} distinct clips, expected {total_clips}")
-    if {Path(row["latent_path"]).stem for row in valid} != set(VALID_KEYS):
+    if {Path(row["latent_path"]).stem for row in valid} != set(keys):
         failures.append("valid.jsonl is not exactly the three held-out clips")
 
     for clip in labels:
         raw = labels[clip].get("text_tagged")
-        if not isinstance(raw, str) or not raw:
+        if not isinstance(raw, str) or not raw.strip():
             failures.append(f"{clip}: text_tagged is missing or empty")
             continue
-        if "[" in raw or "<" in raw or "]" in raw or ">" in raw:
-            failures.append(f"{clip}: text_tagged carries inline tags")
+        # The v2 labels carry inline style tags on purpose; check they are balanced and
+        # that the spoken text they wrap is not empty.
+        if raw.count("[") != raw.count("]") or raw.count("<") != raw.count(">"):
+            failures.append(f"{clip}: text_tagged has unbalanced tags")
+        if not strip_annotation_tags(raw).strip():
+            failures.append(f"{clip}: text_tagged is only tags")
 
     for row in train + valid:
         clip = Path(row["latent_path"]).stem
@@ -222,6 +258,12 @@ def main() -> int:
     parser.add_argument("--labels", type=Path, default=DEFAULT_LABELS)
     parser.add_argument("--audio-dir", type=Path, default=DEFAULT_AUDIO_DIR)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--respect-keep", action="store_true",
+                        help="Train only the labels whose 'keep' is true (the ear pass).")
+    parser.add_argument("--valid-keys", default="",
+                        help="Comma separated held-out clips; default: the pinned three.")
+    parser.add_argument("--dump-labels", type=Path, default=None,
+                        help="Write the (filtered) labels this run uses to this path.")
     parser.add_argument(
         "--device",
         default="cpu",

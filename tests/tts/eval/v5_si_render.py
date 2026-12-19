@@ -4,8 +4,10 @@
 条件（每个条件 8 句 × 3 seed = 24 条）：
   ctrl        零训练 v5 + 6 条参考音（004/016/019/021/022/071，与 #51 同一批）
   p<步数>      音色嵌入单挂（--ref-embed <步数>.speaker.safetensors）
-  l<步数>e     LoRA 该步 + 音色嵌入（#53 的第 1250 步）
+  l<步数>e     LoRA 该步 + 音色嵌入（--embed-step，默认第 1250 步）
   l<步数>r     LoRA 该步 + 那 6 条参考音
+  b<步数>e     基线组合：旧 LoRA 第 <步数> 步 + 旧嵌入（--baseline-lora-dir /
+                --baseline-embed，默认 outputs/albion_lora 第 100 步 + outputs/albion_si 第 1250 步）
 
 台词用 #51 的 8 句无标签版本，seed 11/22/33，其余参数全用上游默认
 （40 步、cfg_scale_speaker 5、independent），与 #51 的 B 臂同口径。
@@ -45,6 +47,8 @@ DEFAULT_CKPT = V5 / "checkpoints" / "v5-Small" / "model.safetensors"
 DEFAULT_CKPT_DIR = V5 / "outputs" / "albion_si"
 DEFAULT_LORA_DIR = V5 / "outputs" / "albion_lora"
 DEFAULT_EMBED_STEP = 1250
+DEFAULT_BASELINE_LORA_DIR = V5 / "outputs" / "albion_lora"
+DEFAULT_BASELINE_EMBED = V5 / "outputs" / "albion_si" / "checkpoint_0001250.speaker.safetensors"
 DEFAULT_OUT = TESTS / "output" / "tts-v5-lora-20261216"
 
 sys.path.insert(0, str(EVAL_DIR))
@@ -80,6 +84,9 @@ def parse_condition(name: str) -> dict:
     m = re.fullmatch(r"l(\d+)([er])", name)
     if m:
         return {"kind": "lora", "step": int(m.group(1)), "arm": m.group(2)}
+    m = re.fullmatch(r"b(\d+)e", name)
+    if m:
+        return {"kind": "baseline", "step": int(m.group(1)), "arm": "e"}
     raise ValueError("未知条件名：%r" % name)
 
 
@@ -90,6 +97,9 @@ def conditions(
     lora_steps=(),
     lora_arms: str = "e",
     embed_step: int = DEFAULT_EMBED_STEP,
+    base_lora_dir: Path | None = None,
+    base_lora_steps=(),
+    base_embed: Path | None = None,
 ) -> list[tuple[str, dict]]:
     """[(条件名, SamplingRequest 参数)]，ctrl 在前，然后嵌入点、再 LoRA 点。"""
     out: list[tuple[str, dict]] = [("ctrl", {"ref_wavs": True})]
@@ -105,13 +115,22 @@ def conditions(
                 else:
                     kwargs["ref_wavs"] = True
                 out.append(("l%d%s" % (step, arm), kwargs))
+    if base_lora_steps and base_lora_dir is not None and base_embed is not None:
+        for step in base_lora_steps:
+            out.append(("b%de" % step, {
+                "lora_adapter": str(lora_dir_for(base_lora_dir, step)),
+                "ref_embed": str(base_embed),
+            }))
     return out
 
 
 # ---------------------------------------------------------------- 自检（不需要 GPU）
 
 def selftest(data: dict, ckpt_dir: Path, steps, lora_dir: Path, lora_steps,
-             lora_arms: str, embed_step: int) -> list[str]:
+             lora_arms: str, embed_step: int, base_lora_dir: Path | None = None,
+             base_lora_steps=(), base_embed: Path | None = None,
+             ref_dir: Path = REF_DIR, expected_refs=None,
+             text_field: str = "plain") -> list[str]:
     problems: list[str] = []
     sents = data.get("sentences", [])
     if len(sents) != 8:
@@ -119,17 +138,25 @@ def selftest(data: dict, ckpt_dir: Path, steps, lora_dir: Path, lora_steps,
     for s in sents:
         if not s.get("plain") or not s["plain"].strip():
             problems.append("句%d 没有无标签文本" % s.get("id"))
-        # 送进模型的是无标签文本：不能再出现 [..] 或 <..>
+        # plain 必须无标签（ASR 回读用它）；送进模型的是 --text-field 那一列，
+        # 可以带 [..] / <..>，但也必须有可念的正文。
         if v5_ab.strip_tags(s["plain"]) != s["plain"]:
             problems.append("句%d 的 plain 里还有标签" % s["id"])
+        text = s.get(text_field)
+        if not isinstance(text, str) or not text.strip():
+            problems.append("句%d 没有 %s 文本" % (s.get("id"), text_field))
+        elif not v5_ab.strip_tags(text).strip():
+            problems.append("句%d 的 %s 只有标签" % (s.get("id"), text_field))
     if len(SEEDS) != 3 or len(set(SEEDS)) != 3:
         problems.append("seed 应为 3 个互不相同的值：%r" % (SEEDS,))
     refs = data.get("ref_wavs", [])
-    if refs != ["004.wav", "016.wav", "019.wav", "021.wav", "022.wav", "071.wav"]:
-        problems.append("参考音不是 #51 的 6 条：%r" % (refs,))
+    if expected_refs is not None and refs != list(expected_refs):
+        problems.append("参考音不是 %r：%r" % (list(expected_refs), refs))
+    if not refs:
+        problems.append("没有参考音")
     for name in refs:
-        if not (REF_DIR / name).is_file():
-            problems.append("参考音不存在：%s" % name)
+        if not (Path(ref_dir) / name).is_file():
+            problems.append("参考音不存在：%s" % (Path(ref_dir) / name))
     if len(MAIN_STEPS) != 6:
         problems.append("主测点应为 6 个")
     for step in steps:
@@ -141,12 +168,13 @@ def selftest(data: dict, ckpt_dir: Path, steps, lora_dir: Path, lora_steps,
     if not DEFAULT_CKPT.is_file():
         problems.append("底模不存在：%s" % DEFAULT_CKPT)
 
-    # 条件名解析：四种写法都要认，别的要报错
+    # 条件名解析：五种写法都要认，别的要报错
     cases = {
         "ctrl": {"kind": "ctrl", "ref_wavs": True},
         "p1250": {"kind": "embed", "step": 1250},
         "l100e": {"kind": "lora", "step": 100, "arm": "e"},
         "l800r": {"kind": "lora", "step": 800, "arm": "r"},
+        "b100e": {"kind": "baseline", "step": 100, "arm": "e"},
     }
     for name, expected in cases.items():
         try:
@@ -175,6 +203,13 @@ def selftest(data: dict, ckpt_dir: Path, steps, lora_dir: Path, lora_steps,
             path = lora_dir_for(lora_dir, step)
             if not is_adapter_dir(path):
                 problems.append("LoRA 存点不是适配器目录：%s" % path)
+    if base_lora_steps:
+        if base_embed is None or not base_embed.is_file():
+            problems.append("基线嵌入不存在：%s" % base_embed)
+        for step in base_lora_steps:
+            path = lora_dir_for(base_lora_dir, step)
+            if not is_adapter_dir(path):
+                problems.append("基线 LoRA 存点不是适配器目录：%s" % path)
     # 台词（推荐点用）：L01/L02 哭、L12 平静，都必须有带标签原文和英文风格描述
     if DEFAULT_SCENE_DATA.is_file():
         try:
@@ -197,7 +232,8 @@ def selftest(data: dict, ckpt_dir: Path, steps, lora_dir: Path, lora_steps,
     else:
         problems.append("台词文件不存在：%s" % DEFAULT_SCENE_DATA)
 
-    built = conditions(ckpt_dir, steps, lora_dir, lora_steps, lora_arms, embed_step)
+    built = conditions(ckpt_dir, steps, lora_dir, lora_steps, lora_arms, embed_step,
+                       base_lora_dir, base_lora_steps, base_embed)
     names = [name for name, _ in built]
     if len(names) != len(set(names)):
         problems.append("条件名重复：%r" % names)
@@ -213,6 +249,14 @@ def selftest(data: dict, ckpt_dir: Path, steps, lora_dir: Path, lora_steps,
             if not kwargs.get("lora_adapter"):
                 problems.append("%s 没带 lora_adapter" % name)
             # 每个条件只能有一个音色来源
+            sources = [k for k in ("ref_wavs", "ref_embed") if kwargs.get(k)]
+            if len(sources) != 1:
+                problems.append("%s 的音色来源不唯一：%r" % (name, sources))
+        if info["kind"] == "baseline":
+            if not kwargs.get("lora_adapter"):
+                problems.append("%s 没带 lora_adapter" % name)
+            if not kwargs.get("ref_embed"):
+                problems.append("%s 没带 ref_embed" % name)
             sources = [k for k in ("ref_wavs", "ref_embed") if kwargs.get(k)]
             if len(sources) != 1:
                 problems.append("%s 的音色来源不唯一：%r" % (name, sources))
@@ -240,9 +284,11 @@ def render(data: dict, out_dir: Path, args, probes: list, meta: dict) -> None:
     meta["after_load_allocated_mb"] = round(torch.cuda.memory_allocated() / 2**20, 1)
     torch.cuda.reset_peak_memory_stats()
 
-    refs = [str(REF_DIR / n) for n in data["ref_wavs"]]
+    refs = [str(Path(args.ref_dir) / n) for n in data["ref_wavs"]]
     conds = conditions(Path(args.ckpt_dir), args.steps, Path(args.lora_dir),
-                       args.lora_steps, args.lora_arms, args.embed_step)
+                       args.lora_steps, args.lora_arms, args.embed_step,
+                       Path(args.baseline_lora_dir), args.baseline_lora_steps,
+                       Path(args.baseline_embed))
     sampler = v5_ab.GpuSampler()
     sampler.start()
     try:
@@ -250,8 +296,10 @@ def render(data: dict, out_dir: Path, args, probes: list, meta: dict) -> None:
             if args.conditions and cond_name not in args.conditions:
                 continue
             for s in data["sentences"]:
+                text = s.get(args.text_field) if args.text_field else None
+                text = text or s["plain"]
                 for seed in SEEDS:
-                    kwargs = {"text": s["plain"], "seed": int(seed)}
+                    kwargs = {"text": text, "seed": int(seed)}
                     if speaker_args.get("ref_wavs"):
                         kwargs["ref_wavs"] = refs
                     else:
@@ -274,7 +322,7 @@ def render(data: dict, out_dir: Path, args, probes: list, meta: dict) -> None:
                     dur = float(result.audio.shape[-1]) / float(result.sample_rate)
                     probes.append({
                         "cond": cond_name, "sentence": s["id"], "seed": seed, "file": name,
-                        "text": s["plain"],
+                        "text": text,
                         "speaker_source": ("ref_wavs" if speaker_args.get("ref_wavs")
                                            else speaker_args["ref_embed"]),
                         "lora_adapter": speaker_args.get("lora_adapter"),
@@ -310,7 +358,7 @@ def duration_bias(args) -> int:
     manifest = TTS / "irodori-v5" / "data" / "albion" / "valid.jsonl"
     rows = [json.loads(l) for l in manifest.read_text(encoding="utf-8").splitlines() if l.strip()]
     data = v5_ab.load_data(Path(args.data))
-    refs = [str(REF_DIR / n) for n in data["ref_wavs"]]
+    refs = [str(Path(args.ref_dir) / n) for n in data["ref_wavs"]]
 
     key = RuntimeKey(
         checkpoint=str(Path(args.checkpoint).resolve()),
@@ -384,12 +432,14 @@ def render_scene(args) -> int:
     lines = scene_lines(args.scene_lines, path_of(args.scene_data))
     info = parse_condition(args.scene_cond)
     built = dict(conditions(Path(args.ckpt_dir), args.steps, Path(args.lora_dir),
-                            args.lora_steps, args.lora_arms, args.embed_step))
+                            args.lora_steps, args.lora_arms, args.embed_step,
+                            Path(args.baseline_lora_dir), args.baseline_lora_steps,
+                            Path(args.baseline_embed)))
     if args.scene_cond not in built:
         raise SystemExit("条件 %r 不在本次构建的条件里：%r"
                          % (args.scene_cond, sorted(built)))
     speaker_args = built[args.scene_cond]
-    refs = [str(REF_DIR / n) for n in v5_ab.load_data(Path(args.data))["ref_wavs"]]
+    refs = [str(Path(args.ref_dir) / n) for n in v5_ab.load_data(Path(args.data))["ref_wavs"]]
 
     key = RuntimeKey(
         checkpoint=str(Path(args.checkpoint).resolve()),
@@ -431,6 +481,10 @@ def path_of(value) -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser(description="v5 挑点样音（音色嵌入 / LoRA）")
     ap.add_argument("--data", default=str(DEFAULT_DATA))
+    ap.add_argument("--ref-dir", default=str(REF_DIR), help="参考音目录（默认 albion）")
+    ap.add_argument("--ref-wavs", default="", help="覆盖数据文件里的 ref_wavs（逗号分隔）")
+    ap.add_argument("--text-field", default="plain",
+                    help="用数据文件里的哪一列当台词（plain/tagged；亲密句用 tagged）")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--checkpoint", default=str(DEFAULT_CKPT))
     ap.add_argument("--ckpt-dir", default=str(DEFAULT_CKPT_DIR))
@@ -441,6 +495,12 @@ def main() -> int:
     ap.add_argument("--lora-arms", default="e", help="e=LoRA+嵌入，r=LoRA+参考音，可写 er")
     ap.add_argument("--embed-step", type=int, default=DEFAULT_EMBED_STEP,
                     help="l*e 与时长偏差用的音色嵌入步数")
+    ap.add_argument("--baseline-lora-dir", default=str(DEFAULT_BASELINE_LORA_DIR),
+                    help="基线组合 b*e 的旧 LoRA 目录")
+    ap.add_argument("--baseline-lora-steps", default="",
+                    help="基线组合 b*e 的旧 LoRA 步数（逗号分隔，如 100）")
+    ap.add_argument("--baseline-embed", default=str(DEFAULT_BASELINE_EMBED),
+                    help="基线组合 b*e 的旧音色嵌入文件")
     ap.add_argument("--conditions", default="", help="只渲染这些条件（逗号分隔，ctrl/p1250/l100e…）")
     ap.add_argument("--duration-bias", action="store_true",
                     help="只算时长偏差（时长预测器 vs 5 条验证音频），不渲染")
@@ -454,20 +514,31 @@ def main() -> int:
     args = ap.parse_args()
     args.steps = [int(x) for x in str(args.steps).split(",") if x.strip()]
     args.lora_steps = [int(x) for x in str(args.lora_steps).split(",") if x.strip()]
+    args.baseline_lora_steps = [int(x) for x in str(args.baseline_lora_steps).split(",")
+                                if x.strip()]
     args.conditions = {c.strip() for c in str(args.conditions).split(",") if c.strip()}
     args.scene_lines = [c.strip() for c in str(args.scene_lines).split(",") if c.strip()]
 
     data = v5_ab.load_data(Path(args.data))
+    if args.ref_wavs:
+        data["ref_wavs"] = [x.strip() for x in str(args.ref_wavs).split(",") if x.strip()]
+    expected_refs = None if args.ref_wavs else [
+        "004.wav", "016.wav", "019.wav", "021.wav", "022.wav", "071.wav"]
     problems = selftest(data, Path(args.ckpt_dir), args.steps, Path(args.lora_dir),
-                        args.lora_steps, args.lora_arms, args.embed_step)
+                        args.lora_steps, args.lora_arms, args.embed_step,
+                        Path(args.baseline_lora_dir), args.baseline_lora_steps,
+                        Path(args.baseline_embed),
+                        ref_dir=Path(args.ref_dir), expected_refs=expected_refs,
+                        text_field=args.text_field)
     if args.selftest:
         for p in problems:
             print("[selftest] FAIL " + p)
         if problems:
             print("[selftest] %d 项不通过" % len(problems))
             return 1
-        print("[selftest] OK：8 句无标签文本、6 条参考音、%d 个嵌入点、%d 个 LoRA 存点（%s）"
-              % (len(args.steps), len(args.lora_steps), args.lora_arms))
+        print("[selftest] OK：8 句无标签文本、6 条参考音、%d 个嵌入点、%d 个 LoRA 存点（%s）、%d 个基线点"
+              % (len(args.steps), len(args.lora_steps), args.lora_arms,
+                 len(args.baseline_lora_steps)))
         return 0
     if problems:
         for p in problems:
@@ -484,8 +555,10 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     probe_path = out_dir / "probe.jsonl"
     rendering = {
-        name for name, _ in conditions(Path(args.ckpt_dir), args.steps, Path(args.lora_dir),
-                                       args.lora_steps, args.lora_arms, args.embed_step)
+        name for name, _ in conditions(
+            Path(args.ckpt_dir), args.steps, Path(args.lora_dir), args.lora_steps,
+            args.lora_arms, args.embed_step, Path(args.baseline_lora_dir),
+            args.baseline_lora_steps, Path(args.baseline_embed))
         if not args.conditions or name in args.conditions
     }
     probes: list = []
@@ -501,6 +574,11 @@ def main() -> int:
         "checkpoint": str(Path(args.checkpoint)), "ckpt_dir": str(Path(args.ckpt_dir)),
         "lora_dir": str(Path(args.lora_dir)), "lora_steps": list(args.lora_steps),
         "lora_arms": args.lora_arms, "embed_step": args.embed_step,
+        "baseline_lora_dir": str(Path(args.baseline_lora_dir)),
+        "baseline_lora_steps": list(args.baseline_lora_steps),
+        "baseline_embed": str(Path(args.baseline_embed)),
+        "ref_dir": str(Path(args.ref_dir)),
+        "text_field": args.text_field,
         "ref_wavs": data["ref_wavs"], "seeds": list(SEEDS),
         "cfg_scale_speaker": 5.0, "num_steps": 40,
     }
