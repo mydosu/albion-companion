@@ -64,9 +64,10 @@ class NoiseBedScriptTest(unittest.TestCase):
         self.assertGreaterEqual(js.count("if (anyAudioPlaying()) return;"), 2)
 
     def test_noise_bed_is_last_and_does_not_break_page_js_format(self):
-        """`PAGE_JS % json` 只吃一个占位符：噪声底必须拼在后面，不能被 % 格式化吃掉。"""
+        """`PAGE_JS % (TOK, QS)` 只吃两个占位符：噪声底必须拼在后面，不能被 % 格式化吃掉。"""
         js = CP.page_js([{"q": 1, "id": "D01"}])
         self.assertEqual(js.count("const QS = "), 1)
+        self.assertEqual(js.count("const TOK = "), 1)
         self.assertTrue(js.rstrip().endswith("addEventListener('error', stopNoiseBed, true);"))
         self.assertNotIn("%s", js)
         self.assertNotIn("%d", js)

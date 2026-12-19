@@ -23,6 +23,7 @@ import hashlib
 import itertools
 import json
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -35,9 +36,22 @@ import numpy as np  # noqa: E402
 
 ARMS = ("ctrl", "embed", "lora")
 POSITIONS = ("A", "B", "C")
+NO_DIFF = "X"
+# 单选值 → 结果行里显示的串，从本页选项生成（旧版复用二选一的 TOK 漏了 C，选 C 就成了
+# `3=undefined`）；`check_radio_tokens` 会核对页面里每个 value 都在这里。
+TOKENS = dict([(pos, pos) for pos in POSITIONS] + [(NO_DIFF, "听不出差别")])
 TARGET_RMS_DBFS = SA.TARGET_RMS_DBFS
 PEAK_CEIL_DBFS = SA.PEAK_CEIL_DBFS
 WHISPER_LINE_IDS = {"L10"}
+
+_RADIO_VALUE_RE = re.compile(r'<input type="radio"[^>]*\bvalue="([^"]+)"')
+
+
+def check_radio_tokens(page: str) -> None:
+    """页面里每个 radio value 都得在 TOKENS 里有显示串，缺了就报错（别让 undefined 上线）。"""
+    missing = sorted({v for v in _RADIO_VALUE_RE.findall(page) if v not in TOKENS})
+    if missing:
+        raise SystemExit("[blind] radio value 在 TOK 里没有对应：%s" % "、".join(missing))
 
 
 def _esc(text: str) -> str:
@@ -70,7 +84,8 @@ def page_html(items: list[dict], title: str) -> str:
         opts = ('<div class="opts"><b>哪条最像这个角色正常说话</b>'
                 + "".join('<label><input type="radio" name="q%02d" value="%s">%s</label>'
                           % (qn, pos, pos) for pos in POSITIONS)
-                + '<label><input type="radio" name="q%02d" value="X">听不出差别</label></div>' % qn)
+                + '<label><input type="radio" name="q%02d" value="%s">%s</label></div>'
+                % (qn, NO_DIFF, TOKENS[NO_DIFF]))
         body.append('<fieldset><legend>%d</legend><p class="scene">%s</p>'
                     '<p class="ja">%s</p><p class="zh">%s</p>%s%s'
                     '<div class="note"><span>备注</span><input type="text" name="note%02d"></div>'
@@ -79,11 +94,13 @@ def page_html(items: list[dict], title: str) -> str:
     body.append('<p>做完把这行发回聊天里：</p><p id="out"></p>'
                 '<button type="button" id="copy">复制</button></form>')
     questions = [{"q": it["q"], "id": it["id"]} for it in items]
-    body.append("<script>%s</script>" % CP.page_js(questions))
-    return ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+    body.append("<script>%s</script>" % CP.page_js(questions, tokens=TOKENS))
+    html = ("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<title>%s 盲听 8 句 A/B/C</title><style>%s</style></head><body>\n"
             % (_esc(title), CP.CSS) + "\n".join(body) + "\n</body></html>\n")
+    check_radio_tokens(html)
+    return html
 
 
 def main() -> int:

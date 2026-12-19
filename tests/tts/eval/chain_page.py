@@ -164,8 +164,12 @@ CSS = ("body{font:16px/1.6 system-ui,'Microsoft YaHei',sans-serif;max-width:760p
        "overflow-wrap:anywhere;background:#fff;border:1px dashed #bbb;padding:10px;border-radius:6px;min-height:44px;margin:6px 0}"
        "#copy{padding:6px 14px;border:1px solid #bbb;border-radius:6px;background:#fff;cursor:pointer;font:14px system-ui}")
 
+# 单选值 → 结果行里显示的串。二选一页只有 A/B/X；三选一页（`v5_blind_3way.py`）自己传
+# 带 C 的映射，别让 `undefined` 漏进结果行（2026-12-19 用户踩到 `3=undefined`）。
+TOKENS = {"A": "A", "B": "B", "X": "听不出差别"}
+
 PAGE_JS = """
-const TOK = {A:"A", B:"B", X:"听不出差别"};
+const TOK = %s;
 const QS = %s;
 const f = document.getElementById('f'), out = document.getElementById('out');
 function pad(n){ return String(n).padStart(2, '0'); }
@@ -203,10 +207,24 @@ refresh();
 """
 
 
-def page_js(questions):
-    """页面脚本：题目输出逻辑 + 句尾噪声底（`NOISE_BED_JS`）。"""
+def js_tokens(tokens):
+    """把 {单选值: 显示串} 写成页面里的 `{A:"A", B:"B", X:"听不出差别"}`。"""
+    pairs = []
+    for k, v in tokens.items():
+        k = str(k)
+        key = k if re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*$", k) else json.dumps(k, ensure_ascii=False)
+        pairs.append("%s:%s" % (key, json.dumps(str(v), ensure_ascii=False)))
+    return "{" + ", ".join(pairs) + "}"
+
+
+def page_js(questions, tokens=None):
+    """页面脚本：题目输出逻辑 + 句尾噪声底（`NOISE_BED_JS`）。
+
+    `tokens` 不给就按二选一的 A/B/X；多选一的页面（如三选一 A/B/C/X）自己传全量映射，
+    每个 radio 的 value 都要在这里有对应，否则结果行会显示 `undefined`。
+    """
     qs = [{"q": x["q"], "id": x["id"]} for x in questions]
-    return (PAGE_JS % json.dumps(qs, ensure_ascii=False)) + NOISE_BED_JS
+    return (PAGE_JS % (js_tokens(tokens or TOKENS), json.dumps(qs, ensure_ascii=False))) + NOISE_BED_JS
 
 
 _SCRIPT_RE = re.compile(r"<script\b[\s\S]*?</script>", re.I)
