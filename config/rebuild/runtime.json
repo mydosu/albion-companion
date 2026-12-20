@@ -24,8 +24,9 @@
       "interpreter": "ear/.venv/Scripts/python.exe"
     }
   },
-  "release": {
-    "repository": "mydosu/Albion-Companion-Wife",
-    "tag": "weights-v5-20261218"
+  "weights": {
+    "hf_repo": "Myduso/albion-voice-weights",
+    "revision": "main",
+    "manifest": "config/rebuild/assets.json"
   }
 }

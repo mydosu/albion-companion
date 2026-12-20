@@ -1,27 +1,174 @@
 {
-  "repository": "mydosu/Albion-Companion-Wife",
-  "release": "weights-v5-20261218",
-  "archive": "albion-v5-weights-20261218.zip",
-  "archive_size": 119394758,
-  "archive_sha256": "41ded66a64bedfd3a7ce9925a17f6fb46d1b237e30111f5c8e4828a67191f2b6",
+  "hf_repo": "Myduso/albion-voice-weights",
+  "revision": "main",
   "assets": [
     {
-      "asset": "outputs/albion_lora/checkpoint_0000100/adapter_model.safetensors",
-      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/adapter_model.safetensors",
-      "size": 130519770,
-      "sha256": "5c9e18e17198197d00edb1b61cd87195236de932e2c57f2e426c2340c2181e14"
-    },
-    {
-      "asset": "outputs/albion_lora/checkpoint_0000100/adapter_config.json",
+      "character": "albion",
+      "repo_path": "albion/v5-20261218/albion_lora/checkpoint_0000100/adapter_config.json",
       "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/adapter_config.json",
       "size": 1202,
       "sha256": "5145b7af23a0495e2317ff05881eeeb41ee911be8d0d6d93de7a099e632acbad"
     },
     {
-      "asset": "outputs/albion_si/checkpoint_0001250.speaker.safetensors",
+      "character": "albion",
+      "repo_path": "albion/v5-20261218/albion_lora/checkpoint_0000100/adapter_model.safetensors",
+      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/adapter_model.safetensors",
+      "size": 130519770,
+      "sha256": "5c9e18e17198197d00edb1b61cd87195236de932e2c57f2e426c2340c2181e14"
+    },
+    {
+      "character": "albion",
+      "repo_path": "albion/v5-20261218/albion_lora/checkpoint_0000100/config.json",
+      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/config.json",
+      "size": 5120,
+      "sha256": "b187de5b7b2b09c6df6366fa2dee281871e0df641d7875ad4296cad3c7934c12"
+    },
+    {
+      "character": "albion",
+      "repo_path": "albion/v5-20261218/albion_lora/checkpoint_0000100/irodori_lora_metadata.json",
+      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/irodori_lora_metadata.json",
+      "size": 152,
+      "sha256": "5f3bd63f0324626cb1a3c2e1f224422d9bcb62dc7a3460b39c19c1627ae31803"
+    },
+    {
+      "character": "albion",
+      "repo_path": "albion/v5-20261218/albion_lora/checkpoint_0000100/README.md",
+      "destination": "tts/irodori-v5/outputs/albion_lora/checkpoint_0000100/README.md",
+      "size": 5074,
+      "sha256": "514a54fd4623edc63a2156865a2f5c32eb8a32a22caf57c2d08cbc1b70fe4c90"
+    },
+    {
+      "character": "albion",
+      "repo_path": "albion/v5-20261218/albion_si/checkpoint_0001250.speaker.safetensors",
       "destination": "tts/irodori-v5/outputs/albion_si/checkpoint_0001250.speaker.safetensors",
       "size": 49264,
       "sha256": "d1b1c9ecd574ee7860b0e25680da7c45c985d1367966b52a7be225e0c677d240"
+    },
+    {
+      "character": "jinshi",
+      "repo_path": "jinshi/v5-v2-20261219/jinshi_v2_lora/checkpoint_0000200/adapter_config.json",
+      "destination": "tts/irodori-v5/outputs/jinshi_v2_lora/checkpoint_0000200/adapter_config.json",
+      "size": 1202,
+      "sha256": "5145b7af23a0495e2317ff05881eeeb41ee911be8d0d6d93de7a099e632acbad"
+    },
+    {
+      "character": "jinshi",
+      "repo_path": "jinshi/v5-v2-20261219/jinshi_v2_lora/checkpoint_0000200/adapter_model.safetensors",
+      "destination": "tts/irodori-v5/outputs/jinshi_v2_lora/checkpoint_0000200/adapter_model.safetensors",
+      "size": 130519770,
+      "sha256": "577355b7883df6830c038a12319591a9cbb98c400a99fe3b3685a92fc56cc684"
+    },
+    {
+      "character": "jinshi",
+      "repo_path": "jinshi/v5-v2-20261219/jinshi_v2_lora/checkpoint_0000200/config.json",
+      "destination": "tts/irodori-v5/outputs/jinshi_v2_lora/checkpoint_0000200/config.json",
+      "size": 5128,
+      "sha256": "480e26290599c777027528f501cd06a60be64824e429372ee67833893e4abbfd"
+    },
+    {
+      "character": "jinshi",
+      "repo_path": "jinshi/v5-v2-20261219/jinshi_v2_lora/checkpoint_0000200/irodori_lora_metadata.json",
+      "destination": "tts/irodori-v5/outputs/jinshi_v2_lora/checkpoint_0000200/irodori_lora_metadata.json",
+      "size": 152,
+      "sha256": "5f3bd63f0324626cb1a3c2e1f224422d9bcb62dc7a3460b39c19c1627ae31803"
+    },
+    {
+      "character": "jinshi",
+      "repo_path": "jinshi/v5-v2-20261219/jinshi_v2_lora/checkpoint_0000200/README.md",
+      "destination": "tts/irodori-v5/outputs/jinshi_v2_lora/checkpoint_0000200/README.md",
+      "size": 5074,
+      "sha256": "514a54fd4623edc63a2156865a2f5c32eb8a32a22caf57c2d08cbc1b70fe4c90"
+    },
+    {
+      "character": "jinshi",
+      "repo_path": "jinshi/v5-v2-20261219/jinshi_v2_si/checkpoint_0000250.speaker.safetensors",
+      "destination": "tts/irodori-v5/outputs/jinshi_v2_si/checkpoint_0000250.speaker.safetensors",
+      "size": 49264,
+      "sha256": "1472e3315f76ace50a40ff61ad9724dcbf950daa7cbef20991972a2e81500962"
+    },
+    {
+      "character": "velina",
+      "repo_path": "velina/v5-20261218/velina_lora/checkpoint_0000050/adapter_config.json",
+      "destination": "tts/irodori-v5/outputs/velina_lora/checkpoint_0000050/adapter_config.json",
+      "size": 1202,
+      "sha256": "5145b7af23a0495e2317ff05881eeeb41ee911be8d0d6d93de7a099e632acbad"
+    },
+    {
+      "character": "velina",
+      "repo_path": "velina/v5-20261218/velina_lora/checkpoint_0000050/adapter_model.safetensors",
+      "destination": "tts/irodori-v5/outputs/velina_lora/checkpoint_0000050/adapter_model.safetensors",
+      "size": 130519770,
+      "sha256": "d27d090c3c7e3d841fbf2049e84853df23bd6a4fbd98c415c3b78eca1549ed89"
+    },
+    {
+      "character": "velina",
+      "repo_path": "velina/v5-20261218/velina_lora/checkpoint_0000050/config.json",
+      "destination": "tts/irodori-v5/outputs/velina_lora/checkpoint_0000050/config.json",
+      "size": 5121,
+      "sha256": "d84337222f454961cf8a5053b2e008f81aaeea4157cce1c44cfc8cda191a1d79"
+    },
+    {
+      "character": "velina",
+      "repo_path": "velina/v5-20261218/velina_lora/checkpoint_0000050/irodori_lora_metadata.json",
+      "destination": "tts/irodori-v5/outputs/velina_lora/checkpoint_0000050/irodori_lora_metadata.json",
+      "size": 152,
+      "sha256": "5f3bd63f0324626cb1a3c2e1f224422d9bcb62dc7a3460b39c19c1627ae31803"
+    },
+    {
+      "character": "velina",
+      "repo_path": "velina/v5-20261218/velina_lora/checkpoint_0000050/README.md",
+      "destination": "tts/irodori-v5/outputs/velina_lora/checkpoint_0000050/README.md",
+      "size": 5074,
+      "sha256": "514a54fd4623edc63a2156865a2f5c32eb8a32a22caf57c2d08cbc1b70fe4c90"
+    },
+    {
+      "character": "velina",
+      "repo_path": "velina/v5-20261218/velina_si/checkpoint_0000500.speaker.safetensors",
+      "destination": "tts/irodori-v5/outputs/velina_si/checkpoint_0000500.speaker.safetensors",
+      "size": 49264,
+      "sha256": "c1d482e2be88e4ef4024ed968de837cd450e28627ef0f219d8d26b7415285120"
+    },
+    {
+      "character": "aemeath",
+      "repo_path": "aemeath/v5-20261218/aemeath_lora/checkpoint_0000100/adapter_config.json",
+      "destination": "tts/irodori-v5/outputs/aemeath_lora/checkpoint_0000100/adapter_config.json",
+      "size": 1202,
+      "sha256": "5145b7af23a0495e2317ff05881eeeb41ee911be8d0d6d93de7a099e632acbad"
+    },
+    {
+      "character": "aemeath",
+      "repo_path": "aemeath/v5-20261218/aemeath_lora/checkpoint_0000100/adapter_model.safetensors",
+      "destination": "tts/irodori-v5/outputs/aemeath_lora/checkpoint_0000100/adapter_model.safetensors",
+      "size": 130519770,
+      "sha256": "33da76ba798e43ef79bd8f02ed7bdcaf1d1f5641992d93d71f2b831df71af5ce"
+    },
+    {
+      "character": "aemeath",
+      "repo_path": "aemeath/v5-20261218/aemeath_lora/checkpoint_0000100/config.json",
+      "destination": "tts/irodori-v5/outputs/aemeath_lora/checkpoint_0000100/config.json",
+      "size": 5123,
+      "sha256": "aad5a1db76906755ca03d529688149052fc6470fdb0a54f2877b7e3bb10a51d9"
+    },
+    {
+      "character": "aemeath",
+      "repo_path": "aemeath/v5-20261218/aemeath_lora/checkpoint_0000100/irodori_lora_metadata.json",
+      "destination": "tts/irodori-v5/outputs/aemeath_lora/checkpoint_0000100/irodori_lora_metadata.json",
+      "size": 152,
+      "sha256": "5f3bd63f0324626cb1a3c2e1f224422d9bcb62dc7a3460b39c19c1627ae31803"
+    },
+    {
+      "character": "aemeath",
+      "repo_path": "aemeath/v5-20261218/aemeath_lora/checkpoint_0000100/README.md",
+      "destination": "tts/irodori-v5/outputs/aemeath_lora/checkpoint_0000100/README.md",
+      "size": 5074,
+      "sha256": "514a54fd4623edc63a2156865a2f5c32eb8a32a22caf57c2d08cbc1b70fe4c90"
+    },
+    {
+      "character": "aemeath",
+      "repo_path": "aemeath/v5-20261218/aemeath_si/checkpoint_0000250.speaker.safetensors",
+      "destination": "tts/irodori-v5/outputs/aemeath_si/checkpoint_0000250.speaker.safetensors",
+      "size": 49264,
+      "sha256": "c0ac1ae3ee182b58bc926032ae4702aa3fde8f3533c81e5ca0037323b283c21b"
     }
   ],
   "local_assets": [
