@@ -471,7 +471,7 @@ function Write-ManualChecklist {
     Write-InfoLine '3. 环境变量：config/local.env 是 Windows 侧唯一配置处（模板 local.env.example，不入库），launch/load_env.bat 会自动加载，真环境变量优先。'
     Write-InfoLine '4. OpenViking：照 memory/templates/ov.conf.example 和 memory/templates/ov.conf.notes.md 建自己的 ov.conf（不入库），再按教程阶段 7 起服务。'
     Write-InfoLine '5. 视觉机：照 eyes/vision-server/README.md 装驱动/容器、复制 .env.example 为 .env、下模型、开防火墙。'
-    Write-InfoLine '6. 权重：照 docs/REBUILD.md「Irodori v5 环境与权重」从 Hugging Face 拉 v5-Small 底模；阿尔比恩 v5 自训权重（LoRA@100 + 嵌入@1250）在私有 HF 库 Myduso/albion-voice-weights（python tools/restore_weights.py --restore 拉取），公开复现缺这两项时会警告并退回 tts/ref_audio/albion/ 参考音、不挂 LoRA；角色包与参考音频按该节恢复，别用别处的下载地址替换。'
+    Write-InfoLine '6. 权重：照 docs/REBUILD.md「Irodori v5 环境与权重」从 Hugging Face 拉 v5-Small 底模；阿尔比恩 v5 自训权重（LoRA@100 + 嵌入@1250）在私有 HF 库 Myduso/acg-character-voice-weights（python tools/restore_weights.py --restore 拉取），公开复现缺这两项时会警告并退回 tts/ref_audio/albion/ 参考音、不挂 LoRA；角色包与参考音频按该节恢复，别用别处的下载地址替换。'
     Write-InfoLine '7. 验收：python tools/check_repository.py、python tools/check_pi_brain_sync.py，然后按 docs/REBUILD.md「启动与验收」用一键启动脚本拉服务并做端到端确认。'
 }
 
