@@ -417,7 +417,7 @@ def _f0_median(wave, sr, voicing=0.5, lo_hz=70.0, hi_hz=450.0):
 
 
 # ---- v5 的分段男声漂移（2026-12-17，`MALE_GUARD_MODE == "segment"` 时生效）---------
-# 判据照 tests/tts/eval/v5_scene_ab.py：≥0.3s 静音切段，每段 ≥0.5s 且有声比例 ≥0.15
+# 判据：≥0.3s 静音切段，每段 ≥0.5s 且有声比例 ≥0.15
 # （耳语/气声不算）的看段内 F0 中位，低于 260Hz 就算漂移。仍只查 MALE_GUARD_SHIPS。
 def _split_by_silence(wave, sr, min_gap=DRIFT_MIN_GAP_S):
     """按 ≥`min_gap` 秒静音切段，返回 `[(t0, t1), ...]`（秒，只含有声的段）。

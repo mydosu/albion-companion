@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify local rebuild assets and restore the selected Irodori v5 weights from Hugging Face.
+"""Verify local rebuild assets and restore Albion's selected Irodori v5 production weights from Hugging Face.
 
 Default is read-only validation of every asset in config/rebuild/assets.json.
 --download pulls the registered (selected) files from the private HF model repo into the
@@ -200,7 +200,7 @@ def main():
     parser.add_argument('--download', action='store_true', help='从 HF 私有库拉取登记的文件到缓存')
     parser.add_argument('--install', action='store_true', help='把校验过的文件装回 destination（已存在不覆盖）')
     parser.add_argument('--restore', action='store_true', help='= --download --install，新机器一条命令恢复选中权重')
-    parser.add_argument('--character', default=None, help='只处理某个角色，如 albion / jinshi / velina / aemeath')
+    parser.add_argument('--character', default=None, help='只处理某个角色（本仓仅登记 albion）')
     parser.add_argument('--root', type=pathlib.Path, default=SCRIPT_ROOT)
     parser.add_argument('--cache', type=pathlib.Path, default=None)
     parser.add_argument('--selftest', action='store_true', help='跑不联网的路径映射与 SHA 校验自检')

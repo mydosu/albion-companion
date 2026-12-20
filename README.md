@@ -103,7 +103,7 @@ WSL2 的配置：`networkingMode=mirrored`，无 CPU/内存上限，WSL 内可�
 
 ## 权重
 
-本仓自己训练的产物不公开，四个角色（阿尔比恩 / 金狮 / 维琳娜 / 爱弥斯）选中的 v5 LoRA 与说话人嵌入集中在私有 HF 模型库 `Myduso/acg-character-voice-weights`（阿尔比恩 LoRA@100 + 说话人嵌入@1250；公开复现缺这些权重时会退回 `tts/ref_audio/albion/` 参考音、不挂 LoRA，详见 [docs/REBUILD.md](docs/REBUILD.md)）。`tools/restore_weights.py --restore` 按 `config/rebuild/assets.json` 从该库拉回选中文件并逐个校验 SHA256。
+本仓自己训练的产物不公开，本仓仅登记阿尔比恩生产所用的 v5 LoRA@100 与说话人嵌入@1250（存放在作者私有 HF 模型库；其他角色的训练权重与脚本已移到私有训练仓库，公开复现缺这些权重时会退回 `tts/ref_audio/albion/` 参考音、不挂 LoRA，详见 [docs/REBUILD.md](docs/REBUILD.md)）。`tools/restore_weights.py --restore` 按 `config/rebuild/assets.json` 拉回登记文件并逐个校验 SHA256。
 
 第三方基础模型（如 `Aratako/Irodori-TTS-v5-Small`）、角色模型资产**不在本仓**，请从各自来源获取。
 

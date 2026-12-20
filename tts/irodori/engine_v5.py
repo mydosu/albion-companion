@@ -4,8 +4,7 @@
 为什么用 v5 自己的 venv 跑同一份 `irodori_serve.py`：v5 与 v4.1 的 python 包同名
 （都叫 `irodori_tts`），同一进程只能有一套。9889 的 HTTP 契约、单 GPU 队列、渲后守卫、
 日志全部复用原来那套；这里只提供同签名的 `run_infer(...)`，内部调 v5 的
-`InferenceRuntime`（常驻，不每句重载）—— 写法照 `tests/tts/eval/v5_scene_ab.py`
-里已经跑通的 `v5_runtime()` / `render_n_attempt()`。
+`InferenceRuntime`（常驻，不每句重载）—— 写法照先前验证通过的 `v5_runtime()` / `render_n_attempt()`。
 
 配置（全部可用环境变量覆盖，默认值就是阿尔比恩定稿那套，见 `config/local.env.example`）：
   * `ALBION_IRODORI_V5`   v5 目录（自带 .venv 与权重；默认 `<仓库>/tts/irodori-v5`）

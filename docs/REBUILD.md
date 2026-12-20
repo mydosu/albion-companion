@@ -41,7 +41,7 @@ pnpm -F @proj-airi/stage-tamagotchi build:unpack
 
 ## 权重与 Windows 环境
 
-自训 v5 权重（LoRA@100 + 说话人嵌入@1250）见下文「私有权重库」；`config/rebuild/assets.json` 与 `tools/restore_weights.py` 既校验本机角色模型包（`albion.zip`、`albion-spine-38.zip`），也按登记的 24 个选中文件从该库恢复角色权重。
+自训 v5 权重（LoRA@100 + 说话人嵌入@1250）见下文「私有权重库」；`config/rebuild/assets.json` 与 `tools/restore_weights.py` 既校验本机角色模型包（`albion.zip`、`albion-spine-38.zip`），也按登记的 6 个阿尔比恩生产权重文件从该库恢复（其他角色的权重与训练脚本已移到私有训练仓库）。
 
 ```powershell
 Set-Location D:\AI\Wife
@@ -107,10 +107,10 @@ uv sync --frozen --extra cu128 --no-install-package silentcipher
 
 可用 `hf download Aratako/Irodori-TTS-v5-Small --local-dir D:\AI\Wife\tts\irodori-v5\checkpoints\v5-Small` 拉取底模与分词器并核对上表 SHA256。
 
-四个角色选中的 v5 自训权重集中在作者私有 Hugging Face 模型库 [`Myduso/acg-character-voice-weights`](https://huggingface.co/Myduso/acg-character-voice-weights)（private；只存 LoRA 与说话人嵌入，不含底模、`trainer_state.pt`、训练数据及原声，库内目录与选点表见其 `README.md`）。阿尔比恩这一套（LoRA 第 100 步 + 说话人嵌入第 1250 步）同时打包成 GitHub Release `weights-v5-20261218`，两边逐文件 SHA256 一致：
+本仓库仅登记阿尔比恩生产所用的 v5 自训权重（LoRA 第 100 步 + 说话人嵌入第 1250 步；其他角色的权重和训练脚本已移到私有训练仓库），存放在作者私有 Hugging Face 模型库（只存 LoRA 与说话人嵌入，不含底模、`trainer_state.pt`、训练数据及原声）。阿尔比恩这一套同时打包成 GitHub Release `weights-v5-20261218`，两边逐文件 SHA256 一致：
 
 - 库内路径：`albion/v5-20261218/albion_lora/checkpoint_0000100/`、`albion/v5-20261218/albion_si/checkpoint_0001250.speaker.safetensors`（GitHub Release 附件 `albion-v5-weights-20261218.zip`：`119,394,758` 字节，SHA256 `41ded66a64bedfd3a7ce9925a17f6fb46d1b237e30111f5c8e4828a67191f2b6`）
-- 落回位置：`D:\AI\Wife\tts\irodori-v5\outputs\`（`config/rebuild/assets.json` 的 `destination` 与 `engine_v5.py` / `config/local.env.example` 默认路径一一对应；9889 生产目前只自动挂阿尔比恩，其余船只仍使用 `tts/ref_audio/<角色>/` 参考音，金狮 / 维琳娜 / 爱弥斯的选中权重供挑点与渲染脚本使用）：
+- 落回位置：`D:\AI\Wife\tts\irodori-v5\outputs\`（`config/rebuild/assets.json` 的 `destination` 与 `engine_v5.py` / `config/local.env.example` 默认路径一一对应；9889 生产仅自动挂阿尔比恩，其余角色使用 `tts/ref_audio/<角色>/` 参考音）：
 
 | 落回路径（相对 `tts/irodori-v5/`） | 字节数 | SHA256 | 说明 |
 |---|---:|---|---|
@@ -123,8 +123,8 @@ uv sync --frozen --extra cu128 --no-install-package silentcipher
 
 ```powershell
 # 凭据用已登录的 `hf auth login` 或 HF_TOKEN；默认只拉 assets.json 里登记的选中文件
-python tools/restore_weights.py --restore                     # 四个角色全部
-python tools/restore_weights.py --restore --character albion  # 只拉一个角色
+python tools/restore_weights.py --restore                     # 拉回阿尔比恩生产权重（6 个文件）
+python tools/restore_weights.py --restore --character albion  # 同上（显式指定角色）
 python tools/restore_weights.py --selftest                    # 不联网的路径映射与 SHA 校验自检
 ```
 
@@ -175,7 +175,7 @@ foreach ($item in @(
 ```powershell
 Set-Location D:\AI\Wife
 & .\tts\irodori-v5\.venv\Scripts\python.exe -B -m unittest tests.tts.test_v5_engine_switch
-& .\tts\stream\.venv\Scripts\python.exe -B -m unittest tests.tts.test_v5_engine_switch tests.tts.test_voice_tags tests.tts.test_intimate_tags tests.tts.test_v5_tune_rules
+& .\tts\stream\.venv\Scripts\python.exe -B -m unittest tests.tts.test_v5_engine_switch tests.tts.test_voice_tags tests.tts.test_intimate_tags
 ```
 
 ## WSL 脑与私人配置

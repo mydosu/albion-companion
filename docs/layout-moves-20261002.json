@@ -3477,5 +3477,11 @@
     "new": "",
     "category": "v41-retire-20261218",
     "note": "步骤 #90 下线 v4.1：移除 v4.1 依赖快照与 v4.1 LoRA adapter_config 归档，runtime.json 与 assets.json 切为 v5"
+  },
+  {
+    "old": "tests/tts/eval/{chain_page.py,v5_*.py}, tests/tts/{test_chain_page_noise_bed.py,test_v5_blind_3way_page.py,test_v5_tune_rules.py}, tests/tts/data/{aemeath_v5_*,velina_v5_*,jinshi_v5_*,jinshi_v2_v5_*,v5_ab_20261216.json,v5_scene_lines.json,v5_tag_swap.json}, tools/prepare_jinshi_v5.py",
+    "new": "(moved to private training repo)",
+    "category": "voice-eval-split-20261220",
+    "note": "将非生产角色训练配置、试听台词与 v5 挑点/盲听/评测脚本及对应单测移到私有训练仓库；保留 tests/tts/data/v5_tune_lines.json（voice_tags_transition_probe.py 仍读取）及教程用的 prepare_albion_v5.py / prepare_speaker_v5.py / relabel_albion.py / albion_v5_*.yaml"
   }
 ]
