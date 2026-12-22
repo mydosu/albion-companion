@@ -33,7 +33,7 @@ Pi 自己的文档与例子：`/usr/local/lib/node_modules/@earendil-works/pi-co
 
 ## 工具里要再调模型
 
-连本机号池 `http://127.0.0.1:8000/v1`（地址与 key 在 `agent/models.json` 的 `grokpool`，照 `look-image.ts` 的 `pool()` 读）；
+连本机 magpie `http://127.0.0.1:3425/v1`（地址与 key 在 `agent/models.json` 的 `magpie`，照 `look-image.ts` 的 `pool()` 读）；
 commandcode 那条走本机转发 `http://127.0.0.1:8798/v1`，别直连。
 
 ## 技能

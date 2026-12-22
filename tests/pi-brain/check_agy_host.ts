@@ -6,7 +6,7 @@
  *   node /tmp/agy-host-dev/repo/tests/pi-brain/check_agy_host.ts
  *
  * 覆盖：
- *   ① tools/list = 18 件扩展工具（加上壳插件同步来的代理工具）；
+ *   ① tools/list = 17 件扩展工具（加上壳插件同步来的代理工具）；
  *   ② 调两件纯本地工具（lunar_calendar、todo），壳插件工具也真能调（假的壳桥）；
  *   ③ before 的 prompt 里带「【阿尔比恩本轮说话约定】」块，system_append 带壳插件规则；
  *   ④ event 把工具行写进临时活动库（state.db）；
@@ -31,7 +31,7 @@ const PROD_NODE_MODULES = "/root/albion-pi/agent/extensions/node_modules";
 const PI_LOADER = "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/loader.js";
 
 const BASE_TOOLS = [
-  "adventure", "browser", "chat_search", "delegate", "draw", "find_sticker", "grab_page", "grok_web_search",
+  "adventure", "browser", "chat_search", "delegate", "draw", "find_sticker", "grab_page",
   "look", "look_image", "lunar_calendar", "next_wake", "notebook", "page_outline", "send_message", "skill",
   "todo", "web_search",
 ];
@@ -224,11 +224,11 @@ try {
     assert.equal(r.status, 202);
   });
 
-  await check("tools/list 列得出 18 件扩展工具", async () => {
+  await check("tools/list 列得出 17 件扩展工具", async () => {
     const list = await mcp(S, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     const names = toolNames(list);
     for (const n of BASE_TOOLS) assert.ok(names.includes(n), `少了 ${n}`);
-    assert.equal(BASE_TOOLS.length, 18);
+    assert.equal(BASE_TOOLS.length, 17);
   });
 
   await check("tools/list 带上壳插件代理工具（say_hi）", async () => {
@@ -268,7 +268,7 @@ try {
     const section = "albion_shell_plugin_" + Buffer.from("demo").toString("hex");
     assert.ok(out.system_append.includes(`<${section}>`), out.system_append.slice(0, 200));
     assert.ok(out.system_append.includes("这条规则来自壳插件。"));
-    assert.ok(Array.isArray(out.tools) && out.tools.length >= 18);
+    assert.ok(Array.isArray(out.tools) && out.tools.length >= 17);
   });
 
   await check("event/tool_call 不拦普通工具", async () => {
@@ -308,7 +308,7 @@ try {
     assert.ok(existsSync(join(myTmp, "albion-pi-ephemeral", B, "todo.json")));
     const h = (await (await fetch(`http://127.0.0.1:${port}/health`)).json()) as any;
     assert.ok(h.sessions.length >= 2);
-    for (const s of h.sessions) assert.ok(s.tools >= 18, `${s.session} 只有 ${s.tools} 件工具`);
+    for (const s of h.sessions) assert.ok(s.tools >= 17, `${s.session} 只有 ${s.tools} 件工具`);
   });
 
   await check("SSE 客户端拿到的是 text/event-stream 一条消息", async () => {
@@ -335,7 +335,7 @@ try {
     // 下一轮正常开始，工具回来
     const again = await turn<any>(B, "before", { text: "在吗" });
     assert.equal(again.text_only, false);
-    assert.ok(again.tools.length >= 18);
+    assert.ok(again.tools.length >= 17);
   });
 
   await check("扩展加载 0 错、guard/loopguard 没记 hook 失败", async () => {

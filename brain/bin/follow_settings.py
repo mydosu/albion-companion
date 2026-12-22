@@ -266,7 +266,7 @@ def resolve(env=None, settings_file=None, source_models=None, agent_dir=None):
     if model.startswith(prefix):
         model = model[len(prefix):]
 
-    # 来源里没有这个 provider（比如手写 ALBION_PROVIDER=grokpool）就什么都不动，pi 用现成的段。
+    # 来源里没有这个 provider（比如手写了一个不存在的 ALBION_PROVIDER）就什么都不动，pi 用现成的段。
     merged = False
     block = provider_block(source_models, provider)
     if block:

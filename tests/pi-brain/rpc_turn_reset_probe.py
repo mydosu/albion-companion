@@ -7,7 +7,7 @@
 起真正的 `pi --mode rpc`，发两轮最简单的话，数事件探针记下的 agent_start。
 
 前置：在 WSL 里跑；号池 127.0.0.1:8000 可用；会花两次模型调用。
-用法：python3 rpc_turn_reset_probe.py [--brain /root/albion-pi] [--model grokpool/grok-chat-fast]
+用法：python3 rpc_turn_reset_probe.py [--brain /root/albion-pi] [--model commandcode/deepseek/deepseek-v4.1-flash]
 """
 import argparse
 import json
@@ -19,7 +19,7 @@ import tempfile
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--brain", default="/root/albion-pi")
-    ap.add_argument("--model", default="grokpool/grok-chat-fast")
+    ap.add_argument("--model", default="commandcode/deepseek/deepseek-v4.1-flash")
     ap.add_argument("--fixtures", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
     a = ap.parse_args()
 

@@ -11,14 +11,13 @@
   · 临时 HOME / 画廊 / app data 全在 tail 里建，跑完就删。
 
 验的规则：
-  1) 成功：图被拷进 ALBION_DRAW_DIR、mime 认成 image/jpeg、usedReference=False
+  1) 成功：图被拷进 ALBION_DRAW_DIR、mime 认成 image/jpeg
   2) 成功：工具 execute() 交回 text + image 两个 content block（壳才看得见图）
   3) 成功：子进程 env 里 AGY_CLI_DISABLE_AUTO_UPDATE=true，且 HOME 指向临时目录（不是真的 /root）
   4) 成功：画完临时 HOME 整个被删掉
   5) 失败：agy 报 quota → 「画画失败」里写明额度用完，且不留图、不留临时目录
   6) 失败：超过 ALBION_DRAW_TIMEOUT → 子进程被掐掉，报超时，不留临时目录
   7) 失败：agy 什么都没产出 → 报「没给出图片」
-  8) reference 在 agy 后端下明确拒绝，不偷偷走别的路
 
 跑：python3 tests/pi-brain/check_albion_draw_agy.py
     python3 tests/pi-brain/check_albion_draw_agy.py --extension /path/to/albion-draw.ts
@@ -92,8 +91,8 @@ exit 0
 HARNESS_DRAW = """
 const mod = await import(process.env.DRAW_MODULE_URL);
 try {
-  const out = await mod.drawImage({ prompt: process.env.DRAW_PROMPT || "一只白猫趴在窗台上，傍晚", ...(process.env.DRAW_REFERENCE ? { reference: process.env.DRAW_REFERENCE } : {}) });
-  console.log(JSON.stringify({ ok: true, path: out.path, bytes: out.bytes.length, mimeType: out.mimeType, usedReference: out.usedReference }));
+  const out = await mod.drawImage({ prompt: process.env.DRAW_PROMPT || "一只白猫趴在窗台上，傍晚" });
+  console.log(JSON.stringify({ ok: true, path: out.path, bytes: out.bytes.length, mimeType: out.mimeType }));
 } catch (e) {
   console.log(JSON.stringify({ ok: false, error: String((e && e.message) || e) }));
 }
@@ -160,7 +159,6 @@ def run_node(ws: Path, harness: str, env: dict) -> dict:
 
 def base_env(ws: Path, case_dir: Path, app_data: Path, gallery: Path, mode: str, timeout_s: str | None = None) -> dict:
     env = dict(os.environ)
-    env.pop("ALBION_DRAW_BACKEND", None)
     env.update(
         {
             "DRAW_MODULE_URL": (ws / "albion-draw.ts").as_uri(),
@@ -237,8 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         record(
             "成功路径：mime 按文件头认成 image/jpeg",
-            res.get("mimeType") == "image/jpeg" and res.get("usedReference") is False,
-            "mimeType=%s usedReference=%s" % (res.get("mimeType"), res.get("usedReference")),
+            res.get("mimeType") == "image/jpeg",
+            "mimeType=%s" % (res.get("mimeType"),),
         )
 
         record_text = (case / "fake-agy-record.txt").read_text(encoding="utf-8") if (case / "fake-agy-record.txt").is_file() else ""
@@ -304,22 +302,6 @@ def main(argv: list[str] | None = None) -> int:
         nres = run_node(ws, "draw.mjs", base_env(ws, case, app_data, gallery, "nothing"))
         nerr = str(nres.get("error") or "")
         record("无产出：报「没给出图片」", (not nres.get("ok")) and "没给出图片" in nerr, nerr[:160])
-
-        # ── 8 reference 在 agy 后端下明确拒绝 ──────────────────────────────
-        case = root / "case-ref"
-        case.mkdir()
-        app_data, gallery = fresh_dirs(case)
-        ref_img = case / "ref.jpg"
-        ref_img.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 64)
-        renv = base_env(ws, case, app_data, gallery, "ok")
-        renv["DRAW_REFERENCE"] = str(ref_img)
-        rres = run_node(ws, "draw.mjs", renv)
-        rerr = str(rres.get("error") or "")
-        record(
-            "reference：agy 后端明确说不支持（不硬做）",
-            (not rres.get("ok")) and "不支持参照图" in rerr,
-            rerr[:160],
-        )
     finally:
         # 只删自检自己的工作区；不要去扫 /tmp/albion-draw-*——那可能是生产里正在画的那一张
         shutil.rmtree(root, ignore_errors=True)

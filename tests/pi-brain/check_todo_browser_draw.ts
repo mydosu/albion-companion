@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,7 +35,6 @@ const srv = createServer((req, res) => {
 });
 await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
 const port = (srv.address() as any).port;
-writeFileSync(join(root, "models.json"), JSON.stringify({ providers: { grokpool: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "test" } } }));
 
 const ext = (n: string) => new URL(`../../brain/agent/extensions/${n}`, import.meta.url).href;
 const tools: Record<string, any> = {};
@@ -72,7 +71,31 @@ assert.equal(shot.content[1].type, "image");
 assert.ok((await txt("browser", { action: "open", url: "file:///etc/passwd" })).includes("只开 http/https"));
 assert.ok((await txt("browser", { action: "click", target: "#不存在" })).includes("没做成"));
 
-// draw
+// draw（agy 内置生图：用一个假 agy 往 $HOME 的 artifact 目录写一张真 JPEG）
+const TINY_JPEG_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGh" +
+  "sjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo" +
+  "KCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QA" +
+  "tRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6" +
+  "Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8" +
+  "jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQD" +
+  "BAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElK" +
+  "U1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX" +
+  "2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDgKKKK+eP2E//Z";
+const agyBin = join(root, "fake-agy");
+writeFileSync(agyBin, `#!/bin/bash
+set -u
+d="$HOME/.gemini/antigravity-cli/brain/11111111-2222-3333-4444-555555555555"
+mkdir -p "$d"
+echo '${TINY_JPEG_B64}' | base64 -d > "$d/cat.jpg"
+echo '已生成图片。'
+`, { mode: 0o755 });
+const agyAppData = join(root, "agy-app-data");
+mkdirSync(agyAppData, { recursive: true });
+writeFileSync(join(agyAppData, "antigravity-oauth-token"), '{"stub":"token"}\n');
+writeFileSync(join(agyAppData, "installation_id"), "stub-installation\n");
+process.env.ALBION_DRAW_AGY_BIN = agyBin;
+process.env.ALBION_DRAW_AGY_APP_DATA = agyAppData;
+
 const drawn = await call("draw", { prompt: "一盏油灯" });
 assert.ok(String(drawn.content[0].text).includes("画好了"), drawn.content[0].text);
 assert.equal(drawn.content[1].type, "image");

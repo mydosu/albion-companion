@@ -60,13 +60,13 @@ WSL2 的配置：`networkingMode=mirrored`，无 CPU/内存上限，WSL 内可�
 | 本机 | OpenViking 记忆服务 | 1933 | CPU，约 273 MB 内存 |
 | 本机 | 采集端（只绑 127.0.0.1） | 8790 | CPU |
 | 本机 | 状态挂件 | 47654（单实例锁） | CPU |
-| 本机（WSL） | 脑的模型出网代理：grok 号池、Magpie、Command Code 代理 | 8000、3425、8798 | CPU |
+| 本机（WSL） | 脑的模型出网代理：Magpie、Command Code 代理 | 8000、3425、8798 | CPU |
 | 主力机 | 采集端（绑 Tailscale 和局域网） | 8790 | 不跑计算 |
 | 视觉机 | llama.cpp + Qwen3-VL 4B（只给摄像头那一路） | 8080 | GPU |
 
 本机显存日常总占用约 3.8 / 8 GB（含 OBS 等非项目进程）。
 
-外部依赖：脑的模型通过本地代理出网（类型是 Magpie、Command Code、grok 号池），TTS 翻译跟着脑的模型走、退路是 Command Code；跨机取图和视觉机走局域网优先、Tailscale 备用。选模型的话见[教程：开始之前：先选模型](教程/README.md#开始之前先选模型)。
+外部依赖：脑的模型通过本地代理出网（类型是 Magpie、Command Code），TTS 翻译跟着脑的模型走、退路是 Command Code；跨机取图和视觉机走局域网优先、Tailscale 备用。选模型的话见[教程：开始之前：先选模型](教程/README.md#开始之前先选模型)。
 
 ## 结构
 

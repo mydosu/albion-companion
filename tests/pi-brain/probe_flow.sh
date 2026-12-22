@@ -10,9 +10,9 @@
 #
 # 前置条件（缺一不可，脚本先自检再跑）：
 #   * 在 WSL(Ubuntu) 里跑；生产脑在 /root/albion-pi；`pi`、`node`、`python3`、`unshare`、`curl` 在 PATH 上
-#   * 号池 127.0.0.1:8000 可用（agent/models.json 里的 grokpool）
+#   * magpie 127.0.0.1:3425 可用（agent/models.json 里的 magpie）
 #   * 画廊图 /root/家/画廊/1/00239-850933047.png、/root/家/画廊/2/1.png 在（看图三轮用它们）
-#   * 会真的调模型、花掉号池额度；跑完的发言会进她的 OpenViking 记忆（用的是 albion-dsh-probe 会话）
+#   * 会真的调模型、花掉额度；跑完的发言会进她的 OpenViking 记忆（用的是 albion-dsh-probe 会话）
 #
 # 用法：bash probe_flow.sh [--skip-ext] [--only T1,T7]
 # 结果：$OUT/{turns.jsonl,*.events.jsonl,*.err,ext-findings.json}；$OUT 默认 /tmp/pi-brain-probe-<时间戳>
@@ -41,10 +41,10 @@ for c in pi node python3 curl; do command -v "$c" >/dev/null || { echo "[前置]
 [ -d "$BRAIN/agent/extensions" ] || { echo "[前置] 没有 $BRAIN/agent/extensions"; miss=1; }
 [ -f /root/家/画廊/1/00239-850933047.png ] || { echo "[前置] 缺画廊小图 /root/家/画廊/1/00239-850933047.png"; miss=1; }
 [ -f /root/家/画廊/2/1.png ] || { echo "[前置] 缺画廊大图 /root/家/画廊/2/1.png"; miss=1; }
-curl -s -m 5 http://127.0.0.1:8000/v1/models >/dev/null || { echo "[前置] 号池 127.0.0.1:8000 不通"; miss=1; }
+curl -s -m 5 http://127.0.0.1:3425/v1/models >/dev/null || { echo "[前置] magpie 127.0.0.1:3425 不通"; miss=1; }
 [ "$miss" = 0 ] || { echo "前置条件不满足，未开始测试。"; exit 2; }
 
-# 生产分支：宿主 server.py 对 grok 主力就是这么下发的
+# 生产分支：宿主 server.py 就是这么下发的
 export PI_CODING_AGENT_DIR="$BRAIN/agent"
 export ALBION_SESSION_ID="${ALBION_SESSION_ID:-albion-dsh-probe}"
 EXT_ARGS=""

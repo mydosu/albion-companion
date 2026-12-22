@@ -1,7 +1,7 @@
 /**
  * look-image —— 原图直传视觉模型（本地一个像素都不碰）
  *
- * 把**原图**（原字节、不缩不转）POST 给号池里那个多模态模型，把它的描述当工具结果交回来。
+ * 把**原图**（原字节、不缩不转）POST 给 magpie 里的那个多模态模型，把它的描述当工具结果交回来。
  * 只回文字，所以看一批大图也不会把整张图塞进之后每一轮的上下文。
  * 实测（2026-10-11）：9.5MB 的 PNG 20–30s 出准确描述。
  * 2026-10-13：`agent/settings.json` 关了 `images.autoResize`，`read` 现在也交原字节；
@@ -27,14 +27,14 @@ function pool(): { base: string; key: string; model: string } {
 	const dir = process.env.PI_CODING_AGENT_DIR || "/root/albion-pi/agent";
 	try {
 		const cfg = JSON.parse(readFileSync(join(dir, "models.json"), "utf-8"));
-		const p = cfg?.providers?.grokpool || {};
+		const p = cfg?.providers?.magpie || {};
 		return {
-			base: String(p.baseUrl || "http://127.0.0.1:8000/v1").replace(/\/+$/, ""),
+			base: String(p.baseUrl || "http://127.0.0.1:3425/v1").replace(/\/+$/, ""),
 			key: String(p.apiKey || ""),
-			model: "grok-4.7",
+			model: "commandcode/deepseek/deepseek-v4.1-flash",
 		};
 	} catch {
-		return { base: "http://127.0.0.1:8000/v1", key: "", model: "grok-4.7" };
+		return { base: "http://127.0.0.1:3425/v1", key: "", model: "commandcode/deepseek/deepseek-v4.1-flash" };
 	}
 }
 
@@ -47,7 +47,7 @@ export default function albionLookImage(pi: ExtensionAPI) {
 		promptSnippet: "look_image：看这张图（原图直传视觉模型）",
 		parameters: Type.Object({
 			path: Type.String({ description: "图片文件的绝对路径" }),
-			model: Type.Optional(Type.String({ description: "换一个视觉模型（默认号池的 grok-4.7）" })),
+			model: Type.Optional(Type.String({ description: "换一个视觉模型（默认 deepseek-v4.1-flash）" })),
 		}),
 		async execute(_toolCallId, params) {
 			const src = String(params.path || "").trim();

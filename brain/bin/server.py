@@ -84,7 +84,7 @@ TOOLS = ["*"]                         # "*" = 内置四件 + 全部扩展工具�
 # `--tools` 是整份白名单（写 write/edit/bash 就等于允许生产改动），真实会话继续用 "*" 一件不少。
 READONLY_TOOLS = [
     "read", "grep", "find", "ls",                    # Pi 内置的只读几件
-    "chat_search", "web_search", "grok_web_search",  # 查历史、查网
+    "chat_search", "web_search",  # 查历史、查网
     "grab_page", "page_outline", "lunar_calendar",   # 取页面正文、农历（都不落盘）
     "openviking_find", "openviking_search", "openviking_read", "openviking_list",
     "openviking_glob", "openviking_grep", "openviking_tree", "openviking_health",  # 只查记忆，不写/不改

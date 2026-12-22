@@ -4,8 +4,7 @@
  * 三路：
  *   his  = 指挥官日常那台电脑的屏幕 —— 原图交给她自己看（图片工具结果，主模型直接看）
  *   mine = 她自己所在那台电脑的屏幕 —— 同上
- *          （主模型不收图时——比如 DS 文本模型——这两路原图交号池 grok-4.7 转述，她拿文字描述；
- *           grok 不成再退到本地视觉模型）
+ *          （主模型不收图时——比如 DS 文本模型——这两路原图交本地视觉模型转述，她拿文字描述）
  *   cam  = 这台电脑的摄像头·真实世界 —— 照片只交给本地视觉模型（局域网里的 Qwen3VL），
  *          她拿到的是文字描述；照片本身不进主模型、不出局域网（指挥官定）。
  *
@@ -33,8 +32,6 @@ const LABEL: Record<Target, string> = {
 const SAME_TARGET_GAP_MS = 60_000;
 // 取图（含传完）上限。主用机走 Tailscale 中继时一张整屏要 35–60 秒（2026-10-15 实测，直连时 1–3 秒），30 秒会稳定超时；中继再慢就只能修网络
 const SHOT_TIMEOUT_MS = 60_000;
-// grok 转述截图的上限：超了就退到本地视觉模型（总耗时仍有上界）
-const GROK_TIMEOUT_MS = 75_000;
 const VLM_MODEL = "/models/Qwen3VL-4B-Instruct-Q4_K_M.gguf";
 const CAM_PROMPT = [
 	"这是电脑摄像头拍下的一张真实世界的照片（不是屏幕截图）。用中文说：",
@@ -43,7 +40,7 @@ const CAM_PROMPT = [
 	"3) 尽量具体。只说你真看到的，看不清就说看不清。",
 	"4) 不要输出敏感信息：证件、单据、密码之类，遇到就跳过，只写\"这里有一处敏感信息，已跳过\"。",
 ].join("");
-// 主模型不收图（如 DS 文本模型）时，屏幕截图交 grok / 本地视觉模型转述用的提问（2026-10-15：换 DS 后截图被 pi 整张丢掉，她等于瞎了）
+// 主模型不收图（如 DS 文本模型）时，屏幕截图交本地视觉模型转述用的提问（2026-10-15：换 DS 后截图被 pi 整张丢掉，她等于瞎了）
 const SCREEN_PROMPT = [
 	"这是一张电脑屏幕截图。用中文说：",
 	"1) 开着哪些窗口/程序，最前面那个是什么？",
@@ -128,44 +125,12 @@ function source(target: Target, cfg: Record<string, string>): { url: string; tok
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
-/** 截图原图交号池的 grok-4.7 转述（同 look-image.ts 的取号方式；摄像头照片永远不走这里）。 */
-async function describeByGrok(imageUrl: string): Promise<{ desc: string } | { error: string }> {
-	const dir = process.env.PI_CODING_AGENT_DIR || "/root/albion-pi/agent";
-	let base = "http://127.0.0.1:8000/v1";
-	let key = "";
-	try {
-		const p = JSON.parse(readFileSync(join(dir, "models.json"), "utf-8"))?.providers?.grokpool || {};
-		base = String(p.baseUrl || base).replace(/\/+$/, "");
-		key = String(p.apiKey || "");
-	} catch {
-		/* 读不到就用默认地址，号池那边会报 401 */
-	}
-	try {
-		const r = await fetch(`${base}/chat/completions`, {
-			method: "POST",
-			headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-			body: JSON.stringify({
-				model: "grok-4.7",
-				max_tokens: 900,
-				messages: [{ role: "user", content: [{ type: "text", text: SCREEN_PROMPT }, { type: "image_url", image_url: { url: imageUrl } }] }],
-			}),
-			signal: AbortSignal.timeout(GROK_TIMEOUT_MS),
-		});
-		const body = await r.text();
-		if (!r.ok) return { error: `号池返回 ${r.status}` };
-		const desc = String(JSON.parse(body)?.choices?.[0]?.message?.content ?? "").trim();
-		return desc ? { desc } : { error: "没给描述" };
-	} catch (e) {
-		return { error: String((e as Error)?.message || e).slice(0, 80) };
-	}
-}
-
 export default function albionLook(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "look",
 		label: "看一眼",
 		description:
-			"自己看一眼：his = 指挥官那台电脑的屏幕，mine = 我自己所在那台电脑的屏幕（我能看图时拿截图原图；看不了图时由 grok 看过原图写成文字给我），" +
+			"自己看一眼：his = 指挥官那台电脑的屏幕，mine = 我自己所在那台电脑的屏幕（我能看图时拿截图原图；看不了图时由本地视觉模型写成文字给我），" +
 			"cam = 这台电脑的摄像头·真实世界的他（照片只交给家里的本地视觉模型，我拿到的是它写下的文字描述）。" +
 			"想看就调用，不用等谁提醒；同一路一分钟内只取一次。看到的照实说，描述里没写的不算看到。",
 		promptSnippet: "look：自己看一眼（his/mine 屏幕，cam 摄像头·真实世界）",
@@ -226,21 +191,7 @@ export default function albionLook(pi: ExtensionAPI) {
 					};
 				}
 
-				// 屏幕截图、主模型不收图：原图交号池的 grok-4.7 转述（认字比本地 4B 准得多）；它不行再退到本地视觉模型
-				let grokMiss = "";
-				if (target !== "cam") {
-					const g = await describeByGrok(`data:${mimeType};base64,${data}`);
-					if ("desc" in g) {
-						seen = true;
-						return text(
-							`【${LABEL[target]}·${stamp} 拍的，截图原图交 grok-4.7 看过后写下的描述（耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s）】\n${g.desc}\n` +
-								"（描述里写到的才算看到；没写的别补。）",
-						);
-					}
-					grokMiss = `grok 转述没成（${g.error}），改交本地视觉模型；`;
-				}
-
-				// 摄像头（永远只走这里）和 grok 转述失败的截图：交给本地视觉模型
+				// 主模型不收图（截图）和摄像头照片：都交给本地视觉模型
 				const what = target === "cam" ? "照片" : "截图";
 				const vlm = (cfg.ALBION_EYES_VLM || "").replace(/\/+$/, "");
 				if (!vlm) return text(`【${LABEL[target]}】本地视觉模型没配好，${what}不交给别处，这次看不到。`);
@@ -268,7 +219,7 @@ export default function albionLook(pi: ExtensionAPI) {
 					if (!desc) return text(`【${LABEL[target]}】本地视觉模型这次没给描述，没看清。`);
 					seen = true;
 					return text(
-						`【${LABEL[target]}·${stamp} 拍的，${grokMiss}本地视觉模型看过后写下的描述（${what}没交给我，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s）】\n${desc}\n` +
+						`【${LABEL[target]}·${stamp} 拍的，本地视觉模型看过后写下的描述（${what}没交给我，耗时 ${((Date.now() - t0) / 1000).toFixed(1)}s）】\n${desc}\n` +
 							"（描述里写到的才算看到；没写的别补。）",
 					);
 				} catch (e) {

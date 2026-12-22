@@ -56,11 +56,11 @@ python3 /tmp/probe_free_models.py --out /tmp/free-key1.json --only reflection/be
 
 - 在 **WSL(Ubuntu)** 里跑；生产脑在 `/root/albion-pi`（`bash /root/albion-pi/start.sh` 那份）
 - PATH 上有 `pi`、`node`、`python3`、`curl`；扩展沙箱那段还要 `unshare`（root）
-- 号池 `http://127.0.0.1:8000/v1` 通（`agent/models.json` 的 `grokpool` 段）
+- magpie `http://127.0.0.1:3425/v1` 通（`agent/models.json` 的 `magpie` 段）
 - 画廊图在：`/root/家/画廊/1/00239-850933047.png`（2.5 MB / 1248×1856）、`/root/家/画廊/2/1.png`（9.5 MB / 3721×5262）
 - **会真花钱、真写记忆**：所有轮次都走真实模型；发言会进她的 OpenViking 记忆
   （会话名是 `albion-dsh-probe`，扩展沙箱是 `albion-dsh-extprobe`，便于事后辨认）
-- 一轮 1–3 分钟，整个 probe 约 20–40 分钟，别和别的重活抢同一个号池
+- 一轮 1–3 分钟，整个 probe 约 20–40 分钟，别和别的重活抢同一台机器
 
 仓库在 WSL 里看不到（`/etc/wsl.conf` 里 `automount=false`），所以跑的时候先把本目录拷进 WSL：
 
@@ -138,10 +138,10 @@ bash /root/pi-brain-probe/probe_flow.sh --only T1,T7    # 只挑几轮
   要看就 `ps --ppid <宿主 pid>`（宿主 pid 从 `ss -ltnp` 的 8650 拿）。子进程是长驻的，一个 session 一个。
 - 上游速度会变：2026-10-13 上午闲聊轮从 ~155s 掉到 ~20–30s，工具密集轮仍是 155s 上下。
   跨轮比"时长"之前先看一眼当轮基线。
-- 环境依赖：跑真实对话要号池在 `127.0.0.1:8000`、WSL 里 `/usr/local/bin/pi` 与 `node` 可用、
+- 环境依赖：跑真实对话要 magpie 在 `127.0.0.1:3425`、WSL 里 `/usr/local/bin/pi` 与 `node` 可用、
   画廊里那两张测试图在（`/root/家/画廊/1/00239-850933047.png`、`/root/家/画廊/2/1.png`）。
-  号池上游偶发 `503 上游服务暂不可用，聊天端点访问被拒绝`：那是环境故障，不是脑的 bug，
-  但那几轮她会整轮没发言，判读时先看 `stopReason=error` 的原文。
+  上游偶发 5xx：那是环境故障，不是脑的 bug，但那几轮她会整轮没发言，
+  判读时先看 `stopReason=error` 的原文。
 
 - 原来两份 loopguard 定点探针（`check_loopguard_edge.ts`、`check_loopguard_paste.ts`）测的是已撤掉的 bash 解析与兜底注，
   2026-10-16 随之删除；loopguard 的自检在 `brain/bin/test_loopguard.ts`（日志走 `ALBION_LOOPGUARD_LOG`，不碰生产日志）。

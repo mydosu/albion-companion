@@ -85,7 +85,6 @@ Pi 支持 Google 登录之前，脑可以临时换到 Antigravity CLI（agy 1.5.
 | `bin/voice_tidy.ts` | 整理器的命令行壳（给 Python 探针 `tests/pi-brain/check_speech.py` 用；规则直接 import 扩展，不另写一份） |
 | `bin/memory.py` | OpenViking 回忆 / 写入 / 检索（格式与 Hermes 时代逐字一致） |
 | `bin/brain_alert.py` | 脑哑了喊人（2026-11-15）：连续 2 轮没回出来就往 Discord 发一条告警，还坏着就隔 3 小时再喊；告警过之后第一次成功补一条恢复（哑了多久、失败几轮）。门铃（`GET /albion/wake`）持续被拒 401 满 10 分钟也喊，这一段第一次拒在 brain.log 记一行、通过时补一条恢复。只告警、不换线路，换线路由人定。webhook 从本机文件读（`ALBION_ALERT_WEBHOOK_FILE` > `/mnt/d/AI/scripts/.ov-alert-discord-webhook` > `agent/.alert-discord-webhook`，都是空就记 `brain alert skipped` 不发送），出外网走 `ALBION_CHAT_PROXY`（默认 `127.0.0.1:7897`，WSL 直连 DNS 超时），错误正文脱敏到 200 字；计数只在内存，宿主重启清零。自检 `tests/pi-brain/check_brain_alert.py` |
-| `bin/pool_probe.py` | grok 号池（:8000）探活（2026-11-17）：一次性脚本，WSL 的 cron 每 2 分钟跑一次，GET 一次号池的 `/models`（只探活，不调模型接口、不占额度）；连续断满 10 分钟往 Discord 发一条、之后每 3 小时再发，通了补一条恢复。地址和 key 每次现读 `agent/models.json` 的 `providers.grokpool`，不走代理；状态在 `state/pool_probe.json`（`ok`/`checked_at`/`since`/`alerted_at`/`reason`），只在状态变化时写 brain.log，健康的每 2 分钟不写（活着看 `checked_at`）；没有 webhook 就不发、也不记已告警。只告警、不修号池。自检 `tests/pi-brain/check_pool_probe.py` |
 | `bin/wake.py` | 她自己醒来：一条门铃计时（她定的时间夹在 30 分钟～3 小时，没定过 60 分钟）+ 三条底线（夜里安静、他刚说过话不打断、两次醒来至少隔 10 分钟）+ `can_speak` 决定这一轮能不能开口；门铃问的就是它 |
 | `bin/test_guard_ext.ts` | 整理器与每轮约定自检（钩子接线、r35 多轮姿态序列、英文拒绝、表态小句删除与误删面、心声「您」→「他」与心声上限、0 次网络请求、约定拼装；Windows/WSL 都能跑） |
 | `bin/test_cross_channel.ts` | 跨渠道近况自检（桌面只收 Discord 群、悄悄话不进桌面、Discord 收桌面近况、水位不重复、内部提示/播种块过滤、send_message 正文落库、6 小时窗口与 12 行/1500 字上限；Windows/WSL 都能跑） |
@@ -101,13 +100,13 @@ Pi 支持 Google 登录之前，脑可以临时换到 Antigravity CLI（agy 1.5.
 | `agent/extensions/albion-turn.ts` | `context` 钩子注入约定+回忆+处境（处境放最末尾）；`tool_result` 每调完一个工具就写一行活动库，`agent_end` 再写 user/assistant 和账本补记的路径；写类工具按工具结果是否报错记 `verified`（精度限制见源码 `shortcut:` 注释） |
 | `agent/extensions/albion-loopguard.ts` | 复读断路（同一调用 + 文件没变才算复读）、坏工具摘除、一轮前后目录快照账本（给摆件和下一轮约定） |
 | `agent/extensions/albion-self.ts` | `next_wake`（下次什么时候醒——一条计时、想做什么、这次做了什么）、`notebook`（心事本） |
-| `agent/extensions/albion-look.ts` | `look`：his/mine 取屏幕原图交主模型（主模型不收图就原图交 grok 转述）；cam 只交本地视觉模型转文字；随时可看 |
+| `agent/extensions/albion-look.ts` | `look`：his/mine 取屏幕原图交主模型（主模型不收图就原图交本地视觉模型转述）；cam 只交本地视觉模型转文字；随时可看 |
 | `agent/extensions/albion-browser.ts` | `browser` 工具：Vercel Labs `agent-browser` 0.43.0（原生 CLI + 后台守护进程），session 固定 `albion`、长期 profile `/root/.albion-browser/profile`；浏览器复用 `~/.cache/ms-playwright/chromium-1234` 那份 Chromium（CfT CDN 不通，`agent-browser install` 下不动，这份 Chromium 别删）。每个可交互元素带 `@eN` 编号，支持多标签页、截图、读正文；守护进程闲置 1 小时自己退出 |
 | `agent/extensions/albion-guard.ts` | `message_end` 钩子上的说话整理器（`tidyMessage`）：**只做确定性整理，不叫模型、不发请求**——ACT 补竖线、心声收括号、心声里「您」→「他」（2026-11-16 用户定）、连着 3 条回复最多 1 条带心声（`aside_capped`）、英文拒绝只留表情、泄漏标记截掉、表态小句删除（`pledge_dropped`）、点单腔「点的」→「让的」（`dian_fixed`）；DeepSeek 模型另做口癖语料替换与姿态句/括号动作额度。**整句重说（同路由再要 2 稿）与只服务于它的口癖检测（`checkDraft`/`detectRegenHits`）已于 2026-11-28 删除（用户定：Gemini 几乎不触发）**；拿不到本轮模型时按**非** DS 处理（以前按 DS，会把 Gemini 的话也按 DS 口癖改坏） |
 | `agent/extensions/albion-relay.ts` | 本机转发 :8798（见下"为什么要转发"）；Pi 一启动它就起 |
 | `agent/extensions/openviking.ts` | 一行薄壳：加载官方 OpenViking 记忆扩展（自动捕获 + 16 个 `openviking_*` 工具）。主体在 `agent/openviking/`，来源与配置见那里的说明 |
 | `agent/openviking/` | 官方扩展 `openviking-pi-extension` 0.4.13（**不 vendor 源码**，只记来源）；`来源与配置.md` 写清了装法、开关与回退 |
-| `agent/models.json` | provider 指向本机转发（`commandcode`）与本机 magpie（`magpie`，2026-10-30 起脑的默认线路）；`commandcode`（Command Code 第一把 key，daily one）与 `grokpool`（号池 key）都只在 WSL 里，**不入库**；仓库里留 `commandcode` 的 `$COMMANDCODE_API_KEY` 引用和 magpie 的本地占位 key `magpie`（回环口不校验，不是凭据） |
+| `agent/models.json` | provider 指向本机转发（`commandcode`）与本机 magpie（`magpie`，2026-10-30 起脑的默认线路）；`commandcode`（Command Code 第一把 key，daily one）只在 WSL 里，**不入库**；仓库里留 `commandcode` 的 `$COMMANDCODE_API_KEY` 引用和 magpie 的本地占位 key `magpie`（回环口不校验，不是凭据） |
 | `agent/settings.json` | Pi 设置：`defaultProvider`/`defaultModel` 跟着脑走——`bin/follow_settings.py` 每轮把脑实际在用的模型写回这两个键（默认 `magpie/agy-cli/gemini-3.8-flash`）；`images.autoResize: false`（图片原字节直传，本机不缩） |
 | `agent/extensions/albion-lunar.ts` | `lunar_calendar`：农历/节气/干支/宜忌，`lunar-javascript` 本机算——**她自己造的**（2026-10-14） |
 | `state/state.db` | 活动库（Hermes state.db 的最小兼容表） |
@@ -175,8 +174,7 @@ Pi 支持 Google 登录之前，脑可以临时换到 Antigravity CLI（agy 1.5.
 - 三路：`his`＝指挥官那台电脑的屏幕、`mine`＝她自己所在那台、`cam`＝这台电脑的摄像头（真实世界）。
   **his/mine 取原图直接交主模型自己看**（字和界面看得更准）；**`cam` 的照片只交给局域网里的本地视觉模型**
   （Qwen3VL），她拿到的是文字描述——照片不进主模型、不出局域网（指挥官定）。
-- **主模型不收图时**（DS 文本模型；pi 会把图整张丢掉）his/mine 原图交号池 grok-4.7 转述，她拿文字描述；
-  grok 不成再退到本地视觉模型。本机不缩不转（指挥官定）。取图上限 60 秒，grok 转述上限 75 秒。
+- **主模型不收图时**（DS 文本模型；pi 会把图整张丢掉）his/mine 原图交本地视觉模型转述，她拿文字描述。本机不缩不转（指挥官定）。取图上限 60 秒。
 - 视觉模型在另一台机器上（Tailscale `<视觉机 Tailscale IP>:8080`，Docker 里的 llama.cpp）。那台的
   `/usr/local/bin/docker-user-rules.sh` 会在 Docker 启动时重写 `DOCKER-USER`，8080 只放行局域网和 tailnet
   （100.64.0.0/10，2026-10-15 补上；之前重启后 tailnet 被挡，她报「摄像头坏了」）。
@@ -198,38 +196,11 @@ bash /root/albion-pi/accept.sh     # 验一遍：直跑 pi 是不是她、两个
 
 Windows 侧：`D:\AI\Wife\launch\start_brain.ps1`（只有 `launch\start_all.bat` 的第 4 步调它；两个根入口都先到 start_all）。
 它只反复调幂等的 `start.sh`（最多 3 次，间隔 4 秒），**不会停 WSL**；三次都不通就输出 `brain-fail` 并提示人工处理
-（镜像网卡没挂上要人工重进 WSL，那会连带断开 WSL 里的号池等其他服务）。
+（镜像网卡没挂上要人工重进 WSL）。
 
-### 号池探活（cron，2026-11-17）
+### grok 号池（2026-12-22 停用）
 
-11-12～11-16 grok 号池（:8000）断了 5 天没人发现，那段时间她画图、看图转述、联网搜都用不了。
-`bin/pool_probe.py` 是一次性脚本，交给 WSL 的 cron 每 2 分钟跑一次（**不碰宿主的 server.py**）：
-探一次 `/models`，断满 10 分钟发一条 Discord、之后每 3 小时再发，通了补一条恢复；状态写
-`state/pool_probe.json`，只在状态变化时写 `logs/brain.log`。只告警，不修号池。
-
-这台 WSL 没有 systemd（`ps -p 1 -o comm=` 是 `init`，`systemctl is-system-running` 报 `offline`），
-所以用 cron。cron 由 `/etc/rc2.d/S01cron` 随 WSL 开机自起（实测 11-12 04:36:05 开机、cron 04:36:14 起），
-`/etc/cron.d/grok-pool-topup` 已经是同一套写法（`/etc/cron.d` 的作业自带用户与 PATH 规则）：
-`/etc/cron.d` 里的作业由 root 跑、不读用户 crontab，环境变量只有 `SHELL`/`PATH`/`HOME` 那几行，
-所以脚本只用标准库、脑目录由自身位置推出来、地址和 key 每次现读 `agent/models.json`，不依赖 cwd 和环境。
-
-```bash
-# 装（root）
-printf '%s\n' '*/2 * * * * root python3 /root/albion-pi/bin/pool_probe.py >/dev/null 2>&1' \
-  > /etc/cron.d/albion-pool-probe && chmod 644 /etc/cron.d/albion-pool-probe
-# 验：cron 在跑 + 隔两分钟看 checked_at 有没有往前走（这台机 rsyslogd 没跑，/var/log/syslog 是空的，
-# 别指望从那儿看 cron 的 CRON 行）
-service cron status
-ls -l /etc/cron.d/albion-pool-probe
-python3 /root/albion-pi/bin/pool_probe.py --print-state     # {"ok": true, "checked_at": …}
-tail -3 /root/albion-pi/logs/brain.log                      # 只在断/恢复/告警时才有新行
-# 卸
-rm -f /etc/cron.d/albion-pool-probe
-```
-
-手动试一次「断」的告警：把脚本和一份临时 `agent/models.json`（`baseUrl` 指到一个没人监听的端口）
-放进临时目录，`ALBION_LOGS` 也指到临时目录，连跑两次看 `logs/brain.log` 里那行 `grok pool down`；
-不要在生产的 `models.json` 上改地址来试。
+grok 号池（grok2api `:8000`）连同探活 cron、开机自启脚本已于 2026-12-22 停用并移到 `/root/grok-pool/archive/retired-20261222/`；画图走 agy 的内置生图，看图转述走本地视觉模型，联网搜走 `web_search`。
 
 ## 消息平台（Telegram / Discord，2026-11-02）
 
@@ -290,7 +261,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI\Wife\launch\install_au
 
 ### WSL 常开（和阿尔比恩无关）
 
-WSL 没被 Windows 侧占用时约一分钟就自己关机，以前全靠桌宠的状态挂件定时读 `\\wsl.localhost` 续命，桌宠一关把号池也带走。
+WSL 没被 Windows 侧占用时约一分钟就自己关机，以前全靠桌宠的状态挂件定时读 `\\wsl.localhost` 续命，桌宠一关就断。
 现在 `install_autostart.ps1` 一并注册计划任务 `WSLKeepAlive`：动作是常驻进程
 `conhost.exe --headless wsl.exe -d Ubuntu -u root --exec sleep infinity`（任务一直 Running，重复触发被 `-MultipleInstances IgnoreNew` 挡掉，
 不会越起越多），触发器/设置与 `AlbionBrainWatch` 相同，登录后 2 分钟内自动开 WSL，中途被关也会自己拉回来。
@@ -352,13 +323,13 @@ Magpie 只是作者的"模型管理器"：它往 `/root/.pi/agent/settings.json`
   （整理器 2026-11-28 起不发请求了，见下面「说出口之前过一道说话整理器」。）
 - `cli.sh` 也跟着脑走，但**必须显式传 `--model`**：它读同一个 agent 目录 `settings.json` 的
   `defaultProvider`/`defaultModel` 再拼成 `provider/model` 传给 pi —— 续会话（`--session-id`）时 pi 会沿用会话文件里
-  记着的旧模型，省略 `--model` 不等于跟设置走（2026-10-30 实测：`albion-cli` 还停在 `grokpool/grok-chat-fast`，回出乱码英文）。
+  记着的旧模型，省略 `--model` 不等于跟设置走（2026-10-30 实测：`albion-cli` 还停在很久以前的旧模型，回出乱码英文）。
   `delegate.ts` 的子进程带 `--no-session`，不传 `--model`，pi 直接吃那份 `settings.json` 的默认值。
   临时单独换一次仍可 `ALBION_CLI_MODEL` / `ALBION_DELEGATE_MODEL`。
 - TTS 翻译（`tts/irodori/bridge.py`）也跟：问脑 `http://127.0.0.1:8650/health` 的 `provider`/`model`（缓存 60 秒），
   `magpie` → 首腿打本机 magpie（思考压到 `low`，实测一句 2.4~2.8s；不压是 16s），`commandcode` → 首腿走现有
   Command Code 腿 + 那个模型。原来的 DeepSeek 官方、Command Code、codex 三条退路顺序不变；`TTS_BRAIN_ROUTE=0` 关掉首腿。
-- 回 grok / 手动指定一次：`ALBION_PROVIDER=grokpool ALBION_MODEL=grok-4.7 bash start.sh`（这次覆盖也会写回 `settings.json`）。
+- 手动指定一次：`ALBION_MODEL=magpie/antigravity/gemini-3.8-flash bash start.sh`（这次覆盖也会写回 `settings.json`）。
   另起一只对比脑：再加 `ALBION_BRAIN_PORT=8651`。
 - 手动备选：`commandcode/reflection/beam:free`（已在 `agent/models.json` 注册，免费线路可能 429，用前查 `/models` 与
   [官方模型目录](https://commandcode.ai/models)）；没有自动切换。

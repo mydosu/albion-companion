@@ -24,7 +24,7 @@ PY
 
 # 模型跟着脑走：读 agent/settings.json 的 defaultProvider/defaultModel —— 脑每轮把它实际在用的模型写回那份设置
 # （bin/follow_settings.py）。这里必须显式传 --model：只省略的话，pi 会沿用会话文件里记着的旧模型
-# （2026-10-30 实测：albion-cli 还停在 grokpool/grok-chat-fast，回出来是乱的英文）。临时换一次：ALBION_CLI_MODEL。
+# （2026-10-30 实测：albion-cli 还停在很久以前的旧模型，回出来是乱的英文）。临时换一次：ALBION_CLI_MODEL。
 MODEL_ARGS=()
 if [ -n "${ALBION_CLI_MODEL:-}" ]; then
   MODEL_ARGS=(--model "$ALBION_CLI_MODEL")

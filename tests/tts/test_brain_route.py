@@ -73,7 +73,7 @@ class BrainRouteTest(unittest.TestCase):
         codex.assert_not_called()
 
     def test_unknown_provider_falls_back_to_old_chain(self):
-        with patch.object(bridge.urllib.request, "urlopen", return_value=health("grokpool", "grok-4.7")), \
+        with patch.object(bridge.urllib.request, "urlopen", return_value=health("some-other-provider", "some-model")), \
                 patch.object(bridge, "_ask_magpie") as magpie, \
                 patch.object(bridge, "_cc_keys", return_value=["offline-placeholder"]), \
                 patch.object(bridge, "_ask", return_value="こんにちは。") as ask:

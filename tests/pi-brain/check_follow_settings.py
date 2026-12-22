@@ -70,7 +70,6 @@ AGENT_MODELS = {
             "apiKey": "prod-literal-key-do-not-touch",
             "models": [{"id": "deepseek/deepseek-v4-flash"}],
         },
-        "grokpool": {"baseUrl": "http://127.0.0.1:8000/v1", "api": "openai-completions", "models": []},
     }
 }
 
@@ -124,8 +123,7 @@ def main():
         # 2) 只动 magpie 键：别的 provider 逐字节保留
         check(models["providers"]["commandcode"] == AGENT_MODELS["providers"]["commandcode"],
               "commandcode provider 被改动了")
-        check(models["providers"]["grokpool"] == AGENT_MODELS["providers"]["grokpool"], "grokpool 被改动了")
-        check(set(models["providers"]) == {"commandcode", "grokpool", "magpie"}, list(models["providers"]))
+        check(set(models["providers"]) == {"commandcode", "magpie"}, list(models["providers"]))
 
         # 3) 模型级 api/baseUrl 去掉，provider 级统一 openai-completions
         mag = models["providers"]["magpie"]

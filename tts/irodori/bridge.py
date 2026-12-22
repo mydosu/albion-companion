@@ -738,7 +738,7 @@ _FALLBACK_KEY: list[str] = []
 # 脑的 HTTP 口在 Windows 侧直接可达（壳就是这么连的）；/health 里有 provider 与 model。
 # 缓存 BRAIN_TTL 秒：一轮对话里十几句翻译不必每句都问一次；问不到就沿用上一次（一次都没问到就退回老链）。
 # provider=magpie → 打本机 magpie 的 OpenAI 口；provider=commandcode → 走现有 Command Code 腿 + 该模型；
-# 其它 provider（grokpool 等）不猜，直接退回老链。DeepSeek 官方 / Command Code / codex 三条退路顺序不变。
+# 其它 provider 不猜，直接退回老链。DeepSeek 官方 / Command Code / codex 三条退路顺序不变。
 #
 # ---- 翻译首腿脱离脑（2026-11-15）：TTS_TRANSLATE_ROUTE_PROVIDER + _MODEL ----------------------
 # 为什么：2026-11-15 脑换到 agy-cli/gemini-3.8-flash（Antigravity 官方 CLI 线路），翻译跟过去以后

@@ -182,7 +182,7 @@ Set-Location D:\AI\Wife
 
 **2026-10-14 更正：WSL 上现在跑的是 Pi 版脑**（`/root/albion-pi/`，宿主 :8650），2026-10-07 起就是它；
 Hermes 那份已从 WSL 删除。重建脑照 `brain/README.md`：把仓库 `brain/`
-放成 `/root/albion-pi/`，恢复私人的 `agent/.env`、`agent/SOUL.md`、`agent/models.json` 里的号池 key、
+放成 `/root/albion-pi/`，恢复私人的 `agent/.env`、`agent/SOUL.md`、
 `state/`（活动库与心事本），再 `bash start.sh`；验收 `bash accept.sh`。
 她的 `browser` 工具用 Vercel Labs 的 `agent-browser`（原生 CLI + 后台守护进程），不是 `playwright-core`：
 
@@ -194,10 +194,8 @@ npm i -g agent-browser@0.43.0
 `agent-browser doctor` 会自动发现并复用 `~/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome`
 （Playwright 那份），所以 **`~/.cache/ms-playwright` 不要删**，也不要指望 `agent-browser install` 能下下来。
 profile 在 `/root/.albion-browser/profile`，session 是 `albion`，守护进程闲置一小时自己退出。
-号池（grok2api `:8000`，画图/联网搜/看图转述都靠它）在 WSL `/root/grok-pool/` 用 `docker compose` 跑，开机由 `/etc/wsl.conf` 的 `[boot]` 调 `/usr/local/bin/grok-pool-boot.sh` → `grok-pool-up.sh` 拉起；这两个脚本只在 WSL、不入库。
-重建时要装回 `/etc/cron.d/albion-pool-probe`（每 2 分钟探一次号池，断满 10 分钟喊 Discord），做法见 `brain/README.md` 的「号池探活」一节。
-`[boot]` 环境没有 PATH，`grok-pool-up.sh` 开头必须 `export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`，
-否则 dockerd 报 `userland-proxy-path is not set` 起不来（2026-10-24 踩过）。
+grok 号池（grok2api `:8000`）2026-12-22 停用，`/root/grok-pool/` 的 compose 栈、探活 cron、`[boot]` 自启脚本都不再是重建项。
+画图走 agy 内置生图，看图转述走本地视觉模型，联网搜走 `web_search`。
 SQLite 从停止后的完整备份或 backup API 快照恢复，不能只复制正在写的主 db。
 没有私人备份时只能从空 `state/` 起，源码仓不能恢复过去的身份/会话/记忆。
 WSL 里她的技能与 Windows 主 Hermes 的技能树独立，不导入 Windows 通用技能树。
